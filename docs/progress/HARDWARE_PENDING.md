@@ -1030,3 +1030,29 @@ Physical timing and power interruption remain unverified; no hardware writes per
      peak memory, free space, alarm 251 and recovery. Confirm live polling and history resume.
   5. On spare hardware only, repeat with a signed test image that fails readiness. Verify
      automatic return to the original slot, `failed` status, and intact remote access and data.
+
+- **2026-12-31, HP-50 physical upgrade (UTC, commit `1b85d5a`, unreleased).**
+  Started on 0.1.38 app A and OS A. Verified the pinned public key, SSH over LAN and
+  Tailscale, and the 0.1.39 bundle on file-backed slots first. Installed the signed app B
+  over SSH. Probation passed with a complete F730 poll round and alarm 0. The web server
+  returned the expected index and JS hashes. The OS endpoints required a session (401).
+  - Installed the signed 0.1.39 OS over SSH at 09:25:47. Boot 0033 tried B, with HTTP
+    ready again by 09:26:28. The updater socket reported `trying` followed by `committed`.
+    The Pi has no RTC and chrony stepped the clock forward at 09:26:54. Use synchronized
+    syslog (09:27:42) for the commit time. The OS state timestamp was taken before probation
+    and clock sync. Verified `os_prefix=slot-b/`, no pending tryboot, both SSH paths,
+    active watchdog, kernel 6.12.119 and the local hashes of kernel, DTB and all three binaries.
+    Config, register notes and setup file hashes matched the pre-update values.
+  - Alarm register 45001 first reported 251 at 09:27:10 after the planned reboot. The
+    automatic 0 → 1 reset on 45171 was accepted at 09:27:13. At 09:27:14, 45001 read 0.
+  - Temporary ARMv6 checks ran on the Pi as the gateway user and were removed. The release
+    client found both GitHub 0.1.38 assets and refused the older OS. The live updater rejected
+    a 1 KiB empty tar at staging. No bundle remained staged and the boot ID, boot config
+    and update state stayed unchanged. No activation was requested for that test.
+  - The signed-in page, browser-initiated installation of a newer signed OS, and forced trial
+    failure remain unverified on hardware. Use the bench procedure above for those tests.
+  - A checksum-matched copy of the database and WAL passed SQLite quick_check after
+    the first scheduled save. It included 247 post-reboot samples across 31 registers
+    through 09:31:23. The latest stored alarm was 0 and heating offset was -10.
+    At 09:32:04 the same gateway process had completed 10 rounds with zero serial reopens,
+    healthy readings and an active watchdog. This short run cannot establish long-term stability.
