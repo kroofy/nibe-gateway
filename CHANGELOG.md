@@ -6,7 +6,7 @@ also carries the fresh-card image (`nibe-gateway-alpine-<version>.img.xz`) for n
 app update (`nibe-gateway-<version>.tar`) for the gateway's Updates page. Starting with 0.1.38,
 releases also include a signed OS bundle (`nibe-os-alpine-<version>.tar`) for existing Alpine gateways.
 
-## 0.1.40 — Unreleased
+## 0.1.40 — 2026-12-31
 
 - **One confirmation for app and OS updates.** Once both components run 0.1.40 or later,
   choose **Install app and OS** on the Updates page. The gateway verifies both downloads,
