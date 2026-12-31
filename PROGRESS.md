@@ -33,7 +33,9 @@ The complete hardware list is the summary at the top of
 **Alarm 251 after unexpected resets (HP-49).** A missed timer interrupt can stall the Pi during an
 SD operation. The 0.1.38 OS includes the Raspberry Pi kernel fix in 6.12.119. The clean release
 candidate passed the A/B trial on the F730 on 2026-12-31 with the standard SD and Wi-Fi settings.
-App and OS 0.1.38 are installed locally. Long-term stability and publication remain open.
+[App and OS 0.1.38](https://github.com/kroofy/nibe-gateway/releases/tag/v0.1.38) were published
+on 2026-12-31. The three public downloads and their checksums matched the tested files.
+Long-term stability on the clean build remains open.
 
 The history wrote about 740 MB a day to the card. In 0.1.37 it commits samples every 5 min, the 15-minute aggregates
 every 15 min and the hourly ones every hour, and stores raw samples in time order (about 37 MB a day in a replay; the
