@@ -191,19 +191,21 @@ export const mqttConnected = (): MqttView => ({
 });
 export const updatesAvailable = (phase = "complete"): UpdateStatus => ({
   available: true,
-  state: { phase, active: "b", previous: "0.1.22", version: "0.1.23", outcome: "committed after probation" },
+  state: { os: { running: "a", staged: null, state: { phase: "idle", version: null, to: null } }, phase, active: "b", previous: "0.1.22", version: "0.1.23", outcome: "committed after probation" },
 });
 
 export const remoteUpdates = (checked = true, staging: RemoteStatus["staging"] = null): RemoteStatus => ({
   enabled: true,
   repository: "kroofy/nibe-gateway",
   current_version: "0.1.23",
+  os_version: "0.1.22",
+  kernel: "6.12.119",
   downloading: staging != null,
   staging,
   checked_at_ms: checked ? Date.parse("2026-10-31T10:05:00Z") : null,
   error: null,
   latest: checked
-    ? { version: "0.1.26", url: "https://github.com/kroofy/nibe-gateway/releases/tag/v0.1.26", published_at: "2026-10-31T09:00:00Z", asset_size: 9_437_184, newer: true }
+    ? { version: "0.1.26", url: "https://github.com/kroofy/nibe-gateway/releases/tag/v0.1.26", published_at: "2026-10-31T09:00:00Z", asset_size: 9_437_184, newer: true, os_asset_size: 55_000_000, os_newer: true }
     : null,
 });
 

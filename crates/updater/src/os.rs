@@ -306,6 +306,57 @@ fn write_bundle(
     Ok(manifest)
 }
 
+fn bundle_entry<'a>(
+    entries: &mut tar::Entries<'a, File>,
+    name: &str,
+    limit: u64,
+) -> Result<tar::Entry<'a, File>> {
+    let entry = entries
+        .next()
+        .ok_or_else(|| fail("truncated OS bundle"))??;
+    if entry.path()?.as_os_str() != name
+        || !entry.header().entry_type().is_file()
+        || entry.size() > limit
+    {
+        return Err(fail("unexpected OS bundle entry"));
+    }
+    Ok(entry)
+}
+fn signed_manifest(entries: &mut tar::Entries<'_, File>, public: &[u8; 32]) -> Result<OsManifest> {
+    let mut manifest_bytes = Vec::new();
+    bundle_entry(entries, "manifest.json", MAX_MANIFEST)?.read_to_end(&mut manifest_bytes)?;
+    let mut signature = Vec::new();
+    bundle_entry(entries, "manifest.sig", 64)?.read_to_end(&mut signature)?;
+    VerifyingKey::from_bytes(public)?
+        .verify_strict(&manifest_bytes, &Signature::from_slice(&signature)?)?;
+    let manifest: OsManifest = serde_json::from_slice(&manifest_bytes)?;
+    semver::Version::parse(&manifest.version)?;
+    if manifest.format != 1 || manifest.kind != "os" || manifest.compatibility != OS_COMPAT {
+        return Err(fail("incompatible OS bundle"));
+    }
+    Ok(manifest)
+}
+
+pub const MAX_ONLINE_OS: u64 = 96 * 1024 * 1024;
+pub const IMAGE_VERSION: &str = "/usr/share/nibe-gateway/image-version";
+
+/// Online installs only accept stable upgrades. The root-only CLI remains available for recovery.
+pub fn newer_os(current: &str, requested: &str) -> bool {
+    let (Ok(current), Ok(next)) = (
+        semver::Version::parse(current),
+        semver::Version::parse(requested),
+    ) else {
+        return false;
+    };
+    next.pre.is_empty() && next.build.is_empty() && next.cmp_precedence(&current).is_gt()
+}
+
+/// An unlinked data-partition file. Dropping it (including a daemon restart) frees the staging space.
+pub struct StagedOs {
+    pub version: String,
+    file: File,
+}
+
 pub struct OsUpdater {
     pub paths: OsPaths,
     pub public: [u8; 32],
@@ -352,8 +403,97 @@ impl OsUpdater {
         restored?;
         Ok(value)
     }
+    /// If a failed trial has not rebooted yet, its inactive slot is the only known-good OS.
+    fn ensure_committed_slot(&self) -> Result<()> {
+        let (slot, _) = self.running()?;
+        let config = fs::read_to_string(self.paths.boot.join("config.txt"))?;
+        if !select_slot(&config, slot)?.lines().eq(config.lines()) {
+            return Err(fail("running OS is not the committed slot"));
+        }
+        Ok(())
+    }
+
+    /// Receive and authenticate both payloads without writing any slot or changing boot selection.
+    pub fn stage(
+        &self,
+        source: &mut impl Read,
+        size: u64,
+        current: &str,
+        version: &str,
+    ) -> Result<StagedOs> {
+        self.ensure_committed_slot()?;
+        if !(1..=MAX_ONLINE_OS).contains(&size)
+            || !newer_os(current, version)
+            || self.state()?.phase == OsPhase::Trying
+        {
+            return Err(fail("OS update not eligible"));
+        }
+        let dir = &self.paths.state_dir;
+        if fs2::available_space(dir)? < size + 32 * 1024 * 1024 {
+            return Err(fail("insufficient OS staging space"));
+        }
+        let path = dir.join("os-download.tmp");
+        // Only the daemon holds the mutation lock. Clean up a crash between creation and unlink.
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        fs::remove_file(path)?;
+        if io::copy(&mut source.take(size), &mut file)? != size {
+            return Err(fail("truncated OS download"));
+        }
+        file.rewind()?;
+        let mut archive = tar::Archive::new(file);
+        let mut entries = archive.entries()?.raw(true);
+        let manifest = signed_manifest(&mut entries, &self.public)?;
+        if manifest.version != version {
+            return Err(fail("unexpected signed OS version"));
+        }
+        let mut boot = bundle_entry(&mut entries, "boot.tar", MAX_BOOT)?;
+        if fs2::available_space(dir)? < boot.size() + 16 * 1024 * 1024
+            || copy_hashed(&mut boot, &mut io::sink(), None)?.1 != manifest.boot_sha256
+        {
+            return Err(fail("cannot stage OS boot files"));
+        }
+        let mut root = bundle_entry(&mut entries, "rootfs.img", manifest.rootfs_size)?;
+        if copy_hashed(&mut root, &mut io::sink(), None)?
+            != (manifest.rootfs_size, manifest.rootfs_sha256)
+        {
+            return Err(fail("OS root image checksum mismatch"));
+        }
+        let mut file = archive.into_inner();
+        file.rewind()?;
+        Ok(StagedOs {
+            version: manifest.version,
+            file,
+        })
+    }
+
+    pub fn activate(&self, staged: StagedOs, current: &str, version: &str) -> Result<Slot> {
+        if staged.version != version || !newer_os(current, version) {
+            return Err(fail("staged OS version changed"));
+        }
+        self.ensure_committed_slot()?;
+        self.install_file(staged.file)
+    }
+
     /// Verify, write the inactive slot and arm tryboot. Returns the slot to try.
     pub fn install(&self, bundle: &Path) -> Result<Slot> {
+        self.install_file(File::open(bundle)?)
+    }
+    fn install_file(&self, bundle: File) -> Result<Slot> {
+        // The SSH CLI and the web updater can run in separate processes.
+        fs::create_dir_all(&self.paths.state_dir)?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.paths.state_dir.join("os-install.lock"))?;
+        fs2::FileExt::try_lock_exclusive(&lock)?;
         if self.state()?.phase == OsPhase::Trying {
             return Err(fail(
                 "an OS update is already being tried; run os-confirm first",
@@ -365,31 +505,9 @@ impl OsUpdater {
             .paths
             .by_partuuid
             .join(format!("{disk}-{}", partition(to)));
-        let mut archive = tar::Archive::new(File::open(bundle)?);
-        let mut entries = archive.entries()?;
-        let mut next = |name: &str, limit: u64| -> Result<tar::Entry<'_, File>> {
-            let entry = entries
-                .next()
-                .ok_or_else(|| fail("truncated OS bundle"))??;
-            if entry.path()?.as_os_str() != name
-                || !entry.header().entry_type().is_file()
-                || entry.size() > limit
-            {
-                return Err(fail("unexpected OS bundle entry"));
-            }
-            Ok(entry)
-        };
-        let mut manifest_bytes = Vec::new();
-        next("manifest.json", MAX_MANIFEST)?.read_to_end(&mut manifest_bytes)?;
-        let mut signature = Vec::new();
-        next("manifest.sig", 64)?.read_to_end(&mut signature)?;
-        VerifyingKey::from_bytes(&self.public)?
-            .verify_strict(&manifest_bytes, &Signature::from_slice(&signature)?)?;
-        let manifest: OsManifest = serde_json::from_slice(&manifest_bytes)?;
-        semver::Version::parse(&manifest.version)?;
-        if manifest.format != 1 || manifest.kind != "os" || manifest.compatibility != OS_COMPAT {
-            return Err(fail("incompatible OS bundle"));
-        }
+        let mut archive = tar::Archive::new(bundle);
+        let mut entries = archive.entries()?.raw(true);
+        let manifest = signed_manifest(&mut entries, &self.public)?;
         let failed = |detail: &str| {
             let _ = self.save(&OsState {
                 phase: OsPhase::Failed,
@@ -412,7 +530,7 @@ impl OsUpdater {
         fs::create_dir_all(&self.paths.state_dir)?;
         let staged = self.paths.state_dir.join("os-boot.tar");
         let boot_hash = copy_hashed(
-            &mut next("boot.tar", MAX_BOOT)?,
+            &mut bundle_entry(&mut entries, "boot.tar", MAX_BOOT)?,
             &mut OpenOptions::new()
                 .create(true)
                 .truncate(true)
@@ -424,7 +542,7 @@ impl OsUpdater {
             let _ = fs::remove_file(&staged);
             return Err(failed("boot files checksum mismatch"));
         }
-        let mut rootfs = next("rootfs.img", manifest.rootfs_size)?;
+        let mut rootfs = bundle_entry(&mut entries, "rootfs.img", manifest.rootfs_size)?;
         if rootfs.size() != manifest.rootfs_size {
             return Err(failed("root image size mismatch"));
         }
@@ -687,6 +805,137 @@ mod tests {
             .unwrap();
         }
     }
+    #[test]
+    fn os_socket_requires_successful_transfer_even_after_the_last_signed_byte() {
+        use crate::rpc::{self, Action};
+        use std::os::unix::net::UnixListener;
+        let r = rig(Slot::A);
+        let bytes = fs::read(r.bundle("signed.tar")).unwrap();
+        let socket = r.path("control.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::thread::scope(|scope| {
+            let handler = scope.spawn(|| {
+                for complete in [false, true] {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let Action::OsStage { version, size } = rpc::read_action(&mut stream).unwrap()
+                    else {
+                        panic!("expected OS stage");
+                    };
+                    let result = rpc::receive_os(&mut stream, &r.os, size, "0.1.39", &version);
+                    assert_eq!(result.is_ok(), complete);
+                    if let Ok(staged) = result {
+                        assert_eq!(staged.version, "0.2.0");
+                        rpc::reply(&mut stream, true, serde_json::Value::Null).unwrap();
+                    }
+                }
+            });
+            for complete in [false, true] {
+                let result = rpc::stage_os(&socket, "0.2.0".into(), bytes.len() as u64, |out| {
+                    out.write_all(&bytes)?;
+                    if complete {
+                        Ok(())
+                    } else {
+                        Err(fail("curl exited unsuccessfully"))
+                    }
+                });
+                assert_eq!(result.is_ok_and(|r| r.ok), complete);
+            }
+            handler.join().unwrap();
+        });
+        assert!(!r.path("boot/tryboot.txt").exists());
+    }
+    #[test]
+    fn online_stage_is_inert_and_activation_is_bound_to_the_checked_release() {
+        let r = rig(Slot::A);
+        let bytes = fs::read(r.bundle("signed.tar")).unwrap();
+        let size = bytes.len() as u64;
+        let stage = || {
+            r.os.stage(&mut bytes.as_slice(), size, "0.1.39", "0.2.0")
+                .unwrap()
+        };
+        let first = stage();
+        assert!(!r.path("state/os-download.tmp").exists());
+        assert!(r.os.activate(first, "0.1.39", "0.3.0").is_err());
+        let verified = stage();
+        assert_eq!(r.os.state().unwrap().phase, OsPhase::Idle);
+        assert_eq!(
+            fs::read(r.path(&format!("dev/{DISK}-04"))).unwrap(),
+            vec![0; 8192]
+        );
+        assert!(!r.path("boot/tryboot.txt").exists());
+        assert_eq!(r.os.activate(verified, "0.1.39", "0.2.0").unwrap(), Slot::B);
+        assert!(r
+            .os
+            .stage(&mut bytes.as_slice(), size, "0.1.39", "0.2.0")
+            .is_err());
+        assert_eq!(r.os.state().unwrap().phase, OsPhase::Trying);
+        r.boot_into(Slot::B);
+        let mut reboot = false;
+        let failed =
+            r.os.confirm(&mut || Ok(false), &mut || {
+                reboot = true;
+                Ok(())
+            })
+            .unwrap();
+        assert!(reboot);
+        // Until that reboot completes, no new install may target the fallback partition.
+        assert!(r
+            .os
+            .stage(&mut bytes.as_slice(), size, "0.1.39", "0.2.0")
+            .is_err());
+        assert_eq!(failed.phase, OsPhase::Failed);
+        assert!(fs::read_to_string(r.path("boot/config.txt"))
+            .unwrap()
+            .contains("os_prefix=slot-a/"));
+        assert!(!r.path("boot/tryboot.txt").exists());
+    }
+    #[test]
+    fn online_rejects_ineligible_or_corrupt_bundles_before_writing_either_slot() {
+        let r = rig(Slot::A);
+        let bytes = fs::read(r.bundle("signed.tar")).unwrap();
+        let size = bytes.len() as u64;
+        for (current, version) in [
+            ("0.2.0", "0.2.0"),
+            ("0.3.0", "0.2.0"),
+            ("unknown", "0.2.0"),
+            ("0.1.0", "0.2.0-smoke"),
+            ("0.1.0", "0.2.1"),
+        ] {
+            assert!(r
+                .os
+                .stage(&mut bytes.as_slice(), size, current, version)
+                .is_err());
+        }
+        for bad_size in [0, size + 1, MAX_ONLINE_OS + 1] {
+            assert!(r
+                .os
+                .stage(&mut bytes.as_slice(), bad_size, "0.1.0", "0.2.0")
+                .is_err());
+        }
+        // Flip a signature byte, a kernel byte, then a root image byte, independently.
+        for at in [
+            1536,
+            bytes.windows(10).position(|w| w == b"new kernel").unwrap(),
+            bytes.windows(5000).position(|w| w == [7; 5000]).unwrap(),
+        ] {
+            let mut corrupt = bytes.clone();
+            corrupt[at] ^= 1;
+            assert!(r
+                .os
+                .stage(&mut corrupt.as_slice(), size, "0.1.0", "0.2.0")
+                .is_err());
+        }
+        assert!(!r.path("state/os-download.tmp").exists());
+        assert!(!r.path("boot/tryboot.txt").exists());
+        assert_eq!(r.os.state().unwrap(), OsState::default());
+        for part in ["02", "04"] {
+            assert_eq!(
+                fs::read(r.path(&format!("dev/{DISK}-{part}"))).unwrap(),
+                vec![0; 8192]
+            );
+        }
+    }
+
     #[test]
     fn install_writes_inactive_slot_and_arms_tryboot_only() {
         let r = rig(Slot::A);

@@ -1009,3 +1009,24 @@ Physical timing and power interruption remain unverified; no hardware writes per
     were checked on the actual Pi. Leave the normal workload running for several weeks.
     If 251 recurs, save the boot traces before another update and check whether uptime
     and the gateway process changed. The short trial cannot establish the reset rate.
+
+- [ ] **HP-50 · Browser OS updates (0.1.39).** Local only so far. The published 0.1.38
+  bundle (54,922,240 bytes) passed socket transfer, verification with the release public key,
+  installation to a file-backed slot and simulated healthy confirmation. Browser tests used
+  simulated OS responses. No physical reboot was performed for this change.
+  1. In a maintenance window, install the signed 0.1.39 app on a 0.1.38 Alpine gateway.
+     Wait for app probation to complete. Confirm Updates shows OS 0.1.38, the output of
+     `uname -r` and the one-time SSH instructions. Verify there is no OS install button.
+  2. Use the signed 0.1.39 OS bundle and [SSH procedure](../dev/image-build.md#os-update).
+     Wait for `os-status` to report `committed`. Check the web page shows the new OS, kernel
+     and running slot. Verify SSH, provisioned Tailscale, settings, history and F730 polling.
+  3. On a bench Pi with that updater, check against a newer signed stable test release in
+     the configured repository. With the app already at the test version, verify the OS
+     is still offered. Download and verify, cancel the reboot prompt, and compare the boot ID,
+     `os-status` and `config.txt` with the baseline. No trial should be armed.
+  4. Confirm the OS install once. Check that the page waits for a new process and prompts for
+     login. Compare the trial, running slot, kernel and final commit with `os-status`. Check
+     that app activation and restart are unavailable during probation. Record time to ready,
+     peak memory, free space, alarm 251 and recovery. Confirm live polling and history resume.
+  5. On spare hardware only, repeat with a signed test image that fails readiness. Verify
+     automatic return to the original slot, `failed` status, and intact remote access and data.

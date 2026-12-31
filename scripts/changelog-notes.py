@@ -23,7 +23,7 @@ print(
     f"\n**New installation:** download `nibe-gateway-alpine-{version}.img.xz`, check it against the `.sha256` and "
     'write it to an SD card (Raspberry Pi Imager → "Use custom", or `xzcat … | dd`), see '
     f"[flashing and provisioning](https://github.com/kroofy/nibe-gateway/blob/v{version}/docs/dev/image-build.md#flash)."
-    f"\n\n**Existing Alpine gateway.** For OS and kernel changes, install `nibe-os-alpine-{version}.tar` "
-    f"[over SSH](https://github.com/kroofy/nibe-gateway/blob/v{version}/docs/dev/image-build.md#os-update). "
-    f"The Updates page installs only the app (`nibe-gateway-{version}.tar`)."
+    f"\n\n**Existing Alpine gateway.** Install the app (`nibe-gateway-{version}.tar`) from Updates. "
+    f"For OS and kernel changes, use **Updates → Operating system** (`nibe-os-alpine-{version}.tar`). "
+    f"OS versions before 0.1.39 need a [one-time SSH install](https://github.com/kroofy/nibe-gateway/blob/v{version}/docs/dev/image-build.md#os-update)."
 )

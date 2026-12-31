@@ -1,22 +1,24 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { api, errorMessage, request } from "../api";
-import type { UpdateStatus } from "../api";
+import type { OsStatus, UpdateStatus } from "../api";
 import type { RemoteStatus } from "../schema";
 import { clearPendingUpdate, pendingUpdate, rememberPendingUpdate } from "../lib/pendingUpdate";
 import {
-  ActionMessages, ActionRow, Badge, Button, CheckboxField, Disclosure, FactList, Field, FieldHelp, InlineLink, Notice,
+  ActionMessages, ActionRow, Badge, Button, CheckboxField, CodeBlock, Disclosure, FactList, Field, FieldHelp, InlineLink, Notice,
   Panel, PanelDescription, ProgressBar,
 } from "../ui";
 import type { BadgeTone } from "../ui";
 
 /** What the install flow on this page is doing right now. */
-type Step = "downloading" | "uploading" | "installing" | "restarting" | null;
+type OsStep = "os-download" | "os-install" | "os-reboot";
+type Step = OsStep | "downloading" | "uploading" | "installing" | "restarting" | null;
 
 export function Updates({ version }: { version: string }) {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [remote, setRemote] = useState<RemoteStatus | null>(null);
   const [step, setStep] = useState<Step>(null);
+  const [oldProcess, setOldProcess] = useState("");
   const [target, setTarget] = useState("");
   const [slowRestart, setSlowRestart] = useState(false);
   const [pending] = useState(pendingUpdate);
@@ -29,30 +31,30 @@ export function Updates({ version }: { version: string }) {
   useEffect(() => { api.remoteUpdates().then(setRemote).catch(() => {}); }, []);
   // The session ends when the gateway restarts, so stop polling protected routes once installing.
   useEffect(() => {
-    if (step === "installing" || step === "restarting") return;
+    if (step === "installing" || step === "restarting" || step === "os-reboot") return;
     void refresh();
     const timer = setInterval(() => { void refresh(); }, 5000);
     return () => clearInterval(timer);
   }, [refresh, step]);
   // Follow a download (here or in another tab) once a second.
-  const following = step === "downloading" || Boolean(remote?.staging);
+  const following = step === "os-download" || step === "downloading" || Boolean(remote?.staging);
   useEffect(() => {
     if (!following) return;
     const timer = setInterval(() => { api.remoteUpdates().then(setRemote).catch(() => {}); }, 1000);
     return () => clearInterval(timer);
   }, [following]);
-  // While restarting, wait for /health (no session needed) to report the new version, then load its UI.
+  // An OS reboot can leave the app version unchanged. Wait for a different process before signing in.
   useEffect(() => {
-    if (step !== "restarting") return;
+    if (step !== "restarting" && step !== "os-reboot") return;
     const started = Date.now();
     const timer = setInterval(() => {
       if (Date.now() - started > 180_000) setSlowRestart(true);
-      void request<{ version: string; ready: boolean }>("/health")
-        .then(health => { if (health.ready && health.version === target) location.reload(); })
+      void request<{ version: string; ready: boolean; process_instance: string }>("/health")
+        .then(health => { if (health.ready && (step === "os-reboot" ? health.process_instance !== oldProcess : health.version === target)) location.reload(); })
         .catch(() => {});
     }, 2000);
     return () => clearInterval(timer);
-  }, [step, target]);
+  }, [step, target, oldProcess]);
 
   const state = status?.state;
   const available = status?.available === true;
@@ -60,13 +62,40 @@ export function Updates({ version }: { version: string }) {
   const ready = state?.phase === "staged" ? state.version ?? null : null;
   const offered = latest?.newer ? latest : null;
   const installable = ready ?? offered?.version ?? null;
-  const working = busy || step !== null || Boolean(remote?.staging);
+  const working = state?.os?.state.phase === "trying" || busy || step !== null || Boolean(remote?.staging);
 
   async function run(operation: () => Promise<unknown>, text = "") {
     setBusy(true); setError(""); setMessage("");
     try { await operation(); setMessage(text); }
     catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
+  }
+  function downloadOs(next: string) {
+    void run(async () => {
+      setStep("os-download");
+      try { await api.stageOs(next); }
+      finally {
+        setStep(null);
+        void refresh();
+        api.remoteUpdates().then(setRemote).catch(() => {});
+      }
+    });
+  }
+  function installOs(next: string) {
+    if (!window.confirm("Install OS " + next + " and reboot the Pi?\n\nPump communication will pause and alarm 251 may appear. Keep the Pi powered. Sign in again to check the result. The previous OS stays available if the trial fails.")) return;
+    void run(async () => {
+      const health = await request<{ process_instance: string }>("/health");
+      setOldProcess(health.process_instance);
+      setStep("os-install");
+      try {
+        await api.activateOs(next);
+        setStep("os-reboot");
+      } catch (e) {
+        setStep(null);
+        void refresh();
+        throw e;
+      }
+    });
   }
   async function activate(next: string) {
     setStep("installing");
@@ -112,7 +141,7 @@ export function Updates({ version }: { version: string }) {
   return <>
     <ActionMessages error={error} message={message} />
     {pending && step === null && <Outcome pending={pending} version={version} state={state} />}
-    <Panel title="Software update" action={<Badge tone={summary.tone}>{summary.badge}</Badge>}>
+    <Panel title="Gateway application" action={<Badge tone={summary.tone}>{summary.badge}</Badge>}>
       <FactList items={[
         ["Installed version", version],
         ["Status", summary.text],
@@ -120,7 +149,7 @@ export function Updates({ version }: { version: string }) {
           ? <InlineLink href={latest.url} target="_blank" rel="noreferrer noopener">{latest.version}{latest.published_at ? ` · ${new Date(latest.published_at).toLocaleDateString()}` : ""}{latest.newer ? ` · ${mib(latest.asset_size)} MiB` : " · up to date"}</InlineLink>
           : remote.error ? remoteError(remote.error) : "Not checked yet"] as [string, ReactNode]] : []),
       ]} />
-      <Progress step={step} remote={remote} target={installable ?? target} slow={slowRestart} />
+      <Progress step={step} remote={remote?.staging?.os ? null : remote} target={installable ?? target} slow={slowRestart} />
       {!available && <FieldHelp>Updates are unavailable in this build. The update service is not connected.</FieldHelp>}
       <ActionRow>
         {installable && <Button disabled={!available || working} onClick={installOnline}>Install {installable}</Button>}
@@ -148,14 +177,83 @@ export function Updates({ version }: { version: string }) {
         <ActionRow><Button variant="secondary" disabled={working} onClick={() => void refresh()}>Refresh</Button></ActionRow>
       </Disclosure>
     </Panel>
+    {remote?.os_version && status?.available && <OperatingSystem
+      remote={remote} os={state?.os} working={working} step={step} slow={slowRestart}
+      appPending={!!state?.phase && !["idle", "complete", "rolled_back", "failed"].includes(state.phase)}
+      download={downloadOs} install={installOs}
+    />}
     <Panel title="Restart & recovery">
-      <PanelDescription>Restarting ends your session. Restoring the previous version keeps your settings. Network recovery opens the open setup network, where an admin password is still required, and may disconnect this browser.</PanelDescription>
+      <PanelDescription>Restarting ends your session. Restoring the previous app keeps your settings and the current OS. Network recovery opens the open setup network, where an admin password is still required, and may disconnect this browser.</PanelDescription>
       <ActionRow>
         <Button variant="secondary" disabled={!available || working} onClick={() => { if (window.confirm("Restart the gateway now?")) void run(api.restart, "Restart accepted. Sign in again after startup."); }}>Restart gateway</Button>
-        <Button variant="secondary" disabled={!available || working || !state?.previous || state?.phase !== "complete"} onClick={() => { if (window.confirm("Restore the previously installed version?")) void run(api.rollback, "Restore accepted. Sign in again when the gateway is back."); }}>Restore previous version</Button>
+        <Button variant="secondary" disabled={!available || working || !state?.previous || state?.phase !== "complete"} onClick={() => { if (window.confirm("Restore the previous gateway application? The OS will stay the same.")) void run(api.rollback, "Restore accepted. Sign in again when the gateway is back."); }}>Restore previous app</Button>
         <Button variant="secondary" disabled={working} onClick={() => { if (window.confirm("Start network recovery? This may disconnect your browser.")) void run(api.recovery, "Network recovery started. Reconnect to the setup network if disconnected."); }}>Start recovery</Button>
       </ActionRow>
     </Panel>
+  </>;
+}
+
+function OperatingSystem({ remote, os, working, appPending, step, slow, download, install }: {
+  remote: RemoteStatus; os?: OsStatus; working: boolean; appPending: boolean; step: Step; slow: boolean;
+  download: (version: string) => void; install: (version: string) => void;
+}) {
+  const latest = remote.latest;
+  const offered = latest?.os_newer ? latest : null;
+  const staged = os?.staged;
+  const attempt = os?.state;
+  const trial = attempt?.phase === "trying";
+  const progress = remote.staging?.os ? remote.staging : null;
+  const badge = trial ? "Checking" : staged ? "Ready to install" : offered ? "Update available" : null;
+  return <Panel title="Operating system" action={badge && <Badge tone="amber">{badge}</Badge>}>
+    <PanelDescription>{remote.enabled && "Check for updates above to find both app and OS releases. "}Only an OS update changes the Linux kernel.</PanelDescription>
+    <FactList items={[
+      ["Installed OS", remote.os_version],
+      ["Running kernel", remote.kernel ?? "Unknown"],
+      ...(os?.running ? [["Active OS slot", os.running.toUpperCase()] as [string, string]] : []),
+      ...(remote.enabled ? [["Latest OS", latest?.os_asset_size
+        ? latest.version + " · " + mib(latest.os_asset_size) + " MiB"
+        : latest ? "No compatible OS bundle" : remoteError(remote.error)] as [string, string]] : []),
+    ]} />
+    {trial && <Notice>{attempt.to === os?.running
+      ? "Running OS " + attempt.version + " on trial. The Pi checks gateway health and configured remote access before keeping it. Allow several minutes for these checks."
+      : "Waiting for the Pi to restart into OS " + attempt.version + "."}</Notice>}
+    {attempt?.phase === "failed" && <Notice kind="error">OS {attempt.version} did not complete installation. The running OS is {remote.os_version}.</Notice>}
+    {attempt?.phase === "committed" && attempt.version === remote.os_version && <FieldHelp>OS {attempt.version} passed its startup checks.</FieldHelp>}
+    {step === "os-install" ? <ProgressBar label="Writing the inactive OS slot" detail="Keep the Pi powered" />
+      : step === "os-reboot" ? <ProgressBar label="Waiting for the Pi to restart" detail={slow ? "Sign in again when the Pi is reachable to check the trial." : "This page will reload when the gateway is ready."} />
+      : progress || step === "os-download" ? <Progress step="downloading" remote={remote} target={"OS " + (latest?.version ?? "")} slow={false} />
+      : null}
+    {!os && <LegacyOs remote={remote} />}
+    {os && !os.running && <Notice kind="error">Cannot identify the running OS slot. Installation is disabled.</Notice>}
+    {os?.running && !trial && <>
+      {appPending && <FieldHelp>Finish the application update before installing an OS.</FieldHelp>}
+      {staged && <FieldHelp>OS {staged} is verified. Installation reboots the Pi and briefly interrupts pump communication.</FieldHelp>}
+      <ActionRow>
+        {staged && <Button disabled={working || appPending} onClick={() => install(staged)}>Install OS {staged} and reboot</Button>}
+        {offered && staged !== offered.version && <Button disabled={working || appPending} onClick={() => download(offered.version)}>Download and verify OS {offered.version}</Button>}
+      </ActionRow>
+    </>}
+  </Panel>;
+}
+
+function LegacyOs({ remote }: { remote: RemoteStatus }) {
+  const release = remote.latest;
+  // Never interpolate a browser host, URL or unvalidated release text into a shell command.
+  const version = release?.os_asset_size && /^\d+\.\d+\.\d+$/.test(release.version) ? release.version : "";
+  const [major, minor, patch] = version.split(".").map(Number);
+  const supported = major > 0 || minor > 1 || (minor === 1 && patch >= 39);
+  // Early Alpine trials used calendar versions before the first public OS bundle.
+  const legacyDate = /^2026\.\d+\.\d+-alpine\./.test(remote.os_version ?? "");
+  const file = supported && (release?.os_newer || legacyDate) ? "nibe-os-alpine-" + version + ".tar" : null;
+  return <>
+    <Notice>This OS needs a one-time update over SSH to enable OS installs from this page. You can keep the current SD card and settings.</Notice>
+    <Disclosure summary="How to enable OS updates">
+      <PanelDescription>Finish the application update first. Add your public SSH key under <InlineLink href="#access">Access</InlineLink>. Use a signed OS bundle from 0.1.39 or later that is newer than your installed OS.</PanelDescription>
+      {file && release && <PanelDescription>Download <code>{file}</code> from the <InlineLink href={release.url} target="_blank" rel="noreferrer noopener">release page</InlineLink>.</PanelDescription>}
+      <PanelDescription>In the download folder on your computer, run this in a Unix shell. Adjust the filename and host if needed. The Pi verifies the bundle and reboots. Pump communication will pause and alarm 251 may appear.</PanelDescription>
+      <CodeBlock>{"ssh -T nibe-admin@nibe-gateway.local 'cat | sudo -n /usr/lib/nibe-gateway/nibe-updater os-install /dev/stdin' < " + (file ?? "nibe-os-alpine-VERSION.tar")}</CodeBlock>
+      <FieldHelp>After the restart, sign in and check the installed OS and trial result here.</FieldHelp>
+    </Disclosure>
   </>;
 }
 

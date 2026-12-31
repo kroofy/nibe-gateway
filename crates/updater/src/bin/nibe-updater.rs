@@ -1,9 +1,10 @@
 use nibe_system::init::{self, Action as InitAction, Init, Service};
 use nibe_updater::{
     artifact::PI_TARGET,
+    os::{OsPaths, OsPhase, OsUpdater, StagedOs, IMAGE_VERSION},
     rpc::{self, Action},
     service::InitService,
-    NoFault, Result, ServiceManager, Updater,
+    NoFault, Phase, Result, ServiceManager, Updater,
 };
 use std::{
     fs,
@@ -81,6 +82,19 @@ fn main() -> Result<()> {
         ));
     }
     let init = Init::detect();
+    // A test daemon or a custom application tree must never operate on real partitions.
+    let os = (init == Init::OpenRc
+        && root == std::path::Path::new("/var/lib/nibe-gateway")
+        && helper.is_none()
+        && target == PI_TARGET
+        && std::path::Path::new(IMAGE_VERSION).is_file())
+    .then(|| {
+        Arc::new(OsUpdater {
+            paths: OsPaths::default(),
+            public,
+        })
+    });
+    let staged_os = Arc::new(Mutex::new(None::<StagedOs>));
     let service_factory = move || -> Box<dyn ServiceManager> {
         let health = InitService {
             init,
@@ -123,13 +137,24 @@ fn main() -> Result<()> {
         let clients = clients.clone();
         let updater = updater.clone();
         let root = root.clone();
+        let os = os.clone();
+        let staged_os = staged_os.clone();
         let service_factory = service_factory.clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<()> {
                 let action = rpc::read_action(&mut stream)?;
                 if matches!(action, Action::Status) {
-                    let state: serde_json::Value =
+                    let mut state: serde_json::Value =
                         serde_json::from_slice(&fs::read(root.join("update-state/state.json"))?)?;
+                    if let Some(os) = &os {
+                        let mut status = os.status()?;
+                        status["staged"] = serde_json::json!(staged_os
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .map(|s| &s.version));
+                        state["os"] = status;
+                    }
                     return rpc::reply(&mut stream, true, state);
                 }
                 // Single admitted mutation. No queue of privileged restarts/uploads.
@@ -143,6 +168,63 @@ fn main() -> Result<()> {
                         )
                     }
                 };
+                if let Some(os) = &os {
+                    if os.state()?.phase == OsPhase::Trying {
+                        return rpc::reply(
+                            &mut stream,
+                            false,
+                            serde_json::json!({"outcome":"os_trial"}),
+                        );
+                    }
+                }
+                if matches!(action, Action::OsStage { .. } | Action::OsActivate { .. }) {
+                    let os = os
+                        .as_ref()
+                        .ok_or_else(|| nibe_updater::fail("no OS updater"))?;
+                    if !matches!(
+                        updater.state.phase,
+                        Phase::Idle | Phase::Complete | Phase::RolledBack | Phase::Failed
+                    ) {
+                        return rpc::reply(
+                            &mut stream,
+                            false,
+                            serde_json::json!({"outcome":"app_pending"}),
+                        );
+                    }
+                    let image = fs::read_to_string(IMAGE_VERSION)?;
+                    let current = image.trim();
+                    if let Action::OsStage { version, size } = action {
+                        staged_os.lock().unwrap().take();
+                        let staged = rpc::receive_os(&mut stream, os, size, current, &version)?;
+                        *staged_os.lock().unwrap() = Some(staged);
+                        drop(updater);
+                        return rpc::reply(
+                            &mut stream,
+                            true,
+                            serde_json::json!({"outcome":"staged"}),
+                        );
+                    }
+                    if let Action::OsActivate { version } = action {
+                        let staged = staged_os
+                            .lock()
+                            .unwrap()
+                            .take_if(|s| s.version == version)
+                            .ok_or_else(|| nibe_updater::fail("OS not staged"))?;
+                        os.activate(staged, current, &version)?;
+                        // Durable tryboot intent survives the caller. Never fork from this threaded daemon.
+                        let _ = rpc::reply(
+                            &mut stream,
+                            true,
+                            serde_json::json!({"outcome":"accepted"}),
+                        );
+                        std::thread::sleep(Duration::from_secs(2));
+                        let error = init::reboot_into_trial();
+                        eprintln!("OS reboot failed: {error}");
+                        // RESTART2 returned, so we are still on the original slot. Disarm the trial.
+                        os.confirm(&mut || Ok(false), &mut || Ok(()))?;
+                        return Ok(());
+                    }
+                }
                 let mut service = service_factory();
                 if matches!(action, Action::Upload | Action::UploadDowngrade) {
                     let bytes = rpc::read_upload(&mut stream)?;

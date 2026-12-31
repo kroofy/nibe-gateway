@@ -76,7 +76,10 @@ export async function request<T>(
           }),
     },
     body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
-    signal: AbortSignal.timeout(body instanceof Blob ? 120_000 : 15_000),
+    signal: AbortSignal.timeout(
+      path.startsWith("/api/v1/updates/os/") || path === "/api/v1/updates/remote/stage" ? 960_000
+        : path === "/api/v1/updates/remote/check" ? 35_000 : body instanceof Blob ? 120_000 : 15_000,
+    ),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
@@ -115,6 +118,8 @@ export const api = {
   remoteUpdates: () => request<RemoteStatus>("/api/v1/updates/remote"),
   checkRemoteUpdates: () => request<RemoteStatus>("/api/v1/updates/remote/check", {}),
   stageRemoteUpdate: (version: string) => request<UpdateStatus>("/api/v1/updates/remote/stage", {version}),
+  stageOs: (version: string) => request("/api/v1/updates/os/stage", { version }),
+  activateOs: (version: string) => request("/api/v1/updates/os/activate", { version }),
   activate: () => request("/api/v1/updates/activate", {}),
   rollback: () => request("/api/v1/updates/rollback", {}),
   restart: () => request("/api/v1/system/restart", {}),
@@ -174,5 +179,10 @@ export const api = {
 export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "The request failed.";
 
-export type UpdateStatus = {available: boolean; state: {phase?: string; active?: string; previous?: string; version?: string; outcome?: string} | null};
+export type OsStatus = {
+  running: "a" | "b" | null;
+  staged: string | null;
+  state: { phase: "idle" | "trying" | "committed" | "failed"; version: string | null; to: "a" | "b" | null };
+};
+export type UpdateStatus = {available: boolean; state: {os?: OsStatus; phase?: string; active?: string; previous?: string; version?: string; outcome?: string} | null};
 export type DeveloperStatus = {enabled: boolean; seconds_remaining: number; capture_available: boolean};

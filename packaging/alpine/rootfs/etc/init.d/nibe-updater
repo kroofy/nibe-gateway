@@ -1,9 +1,9 @@
 #!/sbin/openrc-run
-# Signed application updater (OpenRC port of the former systemd unit).
+# Signed application and OS updater (OpenRC port of the former systemd unit).
 # Root with the nibe-gateway group for its socket. No capability drop and no no_new_privs: under OpenRC the
 # services it restarts (`rc-service nibe-gateway restart`) are children of this process and inherit both.
 
-description="NIBE Gateway signed application updater"
+description="NIBE Gateway signed application and OS updater"
 supervisor=supervise-daemon
 command=/usr/lib/nibe-gateway/nibe-updater
 command_args="serve"

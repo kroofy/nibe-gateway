@@ -61,6 +61,8 @@ fn action(method: &Method, path: &str) -> String {
         "/api/v1/diagnostics/developer" => "Developer mode changed",
         "/api/v1/updates/upload" => "Update uploaded",
         "/api/v1/updates/remote/stage" => "Update downloaded",
+        "/api/v1/updates/os/stage" => "OS update staged",
+        "/api/v1/updates/os/activate" => "OS trial requested",
         "/api/v1/updates/activate" => "Update activated",
         "/api/v1/updates/rollback" => "Update rolled back",
         "/api/v1/system/restart" => "Gateway restarted",

@@ -3,7 +3,7 @@
 A lightweight, local-first gateway for NIBE F-series heat pumps, starting with the **F730**. It is
 written in Rust for a **Raspberry Pi Zero WH** (ARMv6, 512 MB) with an RS485 HAT. The aim is to
 replace the legacy NibePi runtime (Node-RED/Node.js) with one daemon. That daemon provides a
-versioned HTTP API, an embedded admin UI, secure Wi-Fi provisioning, signed A/B application updates,
+versioned HTTP API, an embedded admin UI, secure Wi-Fi provisioning, signed A/B [app and OS updates](docs/dev/image-build.md#os-update),
 and a MODBUS40 accessory implementation (reads, and writes of any register through the API and MQTT). It needs no cloud, MQTT or Home Assistant.
 
 > *Flash once. Configure in a browser. Develop locally. Deploy over the network. Operate independently.*

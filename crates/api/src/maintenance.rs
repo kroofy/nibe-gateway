@@ -48,6 +48,8 @@ pub fn router(state: Maintenance) -> Router {
         .route("/api/v1/updates/remote", get(remote_status))
         .route("/api/v1/updates/remote/check", post(remote_check))
         .route("/api/v1/updates/remote/stage", post(remote_stage))
+        .route("/api/v1/updates/os/stage", post(os_stage))
+        .route("/api/v1/updates/os/activate", post(os_activate))
         .route("/api/v1/updates/activate", post(activate))
         .route("/api/v1/updates/rollback", post(rollback))
         .route("/api/v1/system/restart", post(restart))
@@ -174,35 +176,12 @@ async fn remote_stage(
     State(state): State<Maintenance>,
     json: Result<Json<crate::releases::StageRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<UpdateStatus>, AuthError> {
-    use crate::releases::StageError;
     let request = json_body(json)?;
-    let (bytes, staging) =
-        state
-            .releases
-            .download(&request.version)
-            .await
-            .map_err(|e| match e {
-                StageError::Disabled => AuthError::new(
-                    StatusCode::CONFLICT,
-                    "update_source_disabled",
-                    "no update repository is configured",
-                ),
-                StageError::Busy => AuthError::new(
-                    StatusCode::CONFLICT,
-                    "download_in_progress",
-                    "a release download is already in progress",
-                ),
-                StageError::NotOffered => AuthError::new(
-                    StatusCode::CONFLICT,
-                    "release_not_offered",
-                    "check for updates first; only a newer published release can be staged",
-                ),
-                StageError::Download => AuthError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "download_failed",
-                    "the release could not be downloaded",
-                ),
-            })?;
+    let (bytes, staging) = state
+        .releases
+        .download(&request.version)
+        .await
+        .map_err(stage_error)?;
     // The status reports `verifying` until the updater has answered.
     let value = call(&state, Action::Upload, Bytes::from(bytes)).await;
     drop(staging);
@@ -210,6 +189,67 @@ async fn remote_stage(
         available: true,
         state: Some(value?),
     }))
+}
+fn stage_error(e: crate::releases::StageError) -> AuthError {
+    use crate::releases::StageError;
+    match e {
+        StageError::Disabled => AuthError::new(
+            StatusCode::CONFLICT,
+            "update_source_disabled",
+            "no update repository is configured",
+        ),
+        StageError::Busy => AuthError::new(
+            StatusCode::CONFLICT,
+            "download_in_progress",
+            "a release download is already in progress",
+        ),
+        StageError::NotOffered => AuthError::new(
+            StatusCode::CONFLICT,
+            "release_not_offered",
+            "check for updates first and choose a newer published release",
+        ),
+        StageError::Download => AuthError::new(
+            StatusCode::BAD_GATEWAY,
+            "download_failed",
+            "the release could not be downloaded",
+        ),
+        StageError::Rejected => AuthError::new(
+            StatusCode::CONFLICT,
+            "os_rejected",
+            "OS update rejected. Check updater support, free space and the signed bundle.",
+        ),
+    }
+}
+
+#[utoipa::path(post,path="/api/v1/updates/os/stage",request_body=crate::releases::StageRequest,description="Stream and verify the newer signed OS bundle shown by the last release check. Does not write a slot or reboot.",responses((status=200,body=Accepted),(status=409,body=crate::auth::AuthErrorBody),(status=502,body=crate::auth::AuthErrorBody)))]
+async fn os_stage(
+    State(state): State<Maintenance>,
+    json: Result<Json<crate::releases::StageRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Accepted>, AuthError> {
+    let request = json_body(json)?;
+    state
+        .releases
+        .stage_os(request.version, state.socket.clone())
+        .await
+        .map_err(stage_error)?;
+    Ok(Json(Accepted { accepted: true }))
+}
+
+#[utoipa::path(post,path="/api/v1/updates/os/activate",request_body=crate::releases::StageRequest,description="Install the specified staged OS to the inactive slot and reboot once. Check updates/status after signing in again for the trial outcome.",responses((status=202,body=Accepted),(status=409,body=crate::auth::AuthErrorBody)))]
+async fn os_activate(
+    State(state): State<Maintenance>,
+    json: Result<Json<crate::releases::StageRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<Accepted>), AuthError> {
+    let request = json_body(json)?;
+    call(
+        &state,
+        Action::OsActivate {
+            version: request.version,
+        },
+        Bytes::new(),
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, Json(Accepted { accepted: true })))
 }
 #[utoipa::path(post,path="/api/v1/updates/activate",description="Independent updater completes after gateway restart. Session expires on restart; log in again to inspect status.",responses((status=202,body=Accepted)))]
 async fn activate(
@@ -360,6 +400,8 @@ async fn capture(
     remote_status,
     remote_check,
     remote_stage,
+    os_stage,
+    os_activate,
     activate,
     rollback,
     restart,

@@ -572,6 +572,8 @@ export type Relevance = "relevant" | "absent" | "suspicious" | "unmaintained";
 export type RemoteRelease = {
   "asset_size": number;
   "newer": boolean;
+  "os_asset_size"?: number | null;
+  "os_newer": boolean;
   "published_at"?: string | null;
   "url": string;
   "version": string;
@@ -583,7 +585,9 @@ export type RemoteStatus = {
   "downloading": boolean;
   "enabled": boolean;
   "error"?: string | null;
+  "kernel"?: string | null;
   "latest"?: null | RemoteRelease;
+  "os_version"?: string | null;
   "repository"?: string | null;
   "staging"?: null | StageProgress;
 };
@@ -635,6 +639,7 @@ export type SshKeys = {
 export type StagePhase = "downloading" | "verifying";
 
 export type StageProgress = {
+  "os": boolean;
   "phase": StagePhase;
   "received_bytes": number;
   "total_bytes": number;

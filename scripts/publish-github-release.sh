@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build, sign and publish the current workspace version as a GitHub Release.
 # The gateway's Updates page offers the attached nibe-gateway-<version>.tar; the updater verifies its signature.
-# Existing Alpine gateways install the separate signed OS bundle over SSH.
+# Alpine gateways with OS 0.1.39+ can also install the signed OS bundle from Updates.
 # New installations flash the attached fresh-card image nibe-gateway-alpine-<version>.img.xz (docs/dev/image-build.md),
 # built from an OS bundle of the same version. The release notes are the version's section in CHANGELOG.md.
 # Needs what build-pi.sh, build-alpine-os-bundle.sh and inspect-alpine-image.sh need (Docker, qemu-arm binfmt).

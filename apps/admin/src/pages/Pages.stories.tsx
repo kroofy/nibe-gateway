@@ -207,12 +207,12 @@ export const UpdatesReadyToInstall: Story = {
 };
 export const UpdatesDownloading: Story = {
   name: "Updates / Downloading a release",
-  parameters: { api: { ...hardwareApi(), "GET /api/v1/updates/remote": { body: fx.remoteUpdates(true, { phase: "downloading", received_bytes: 4_404_019, total_bytes: 11_310_592 }) } } },
+  parameters: { api: { ...hardwareApi(), "GET /api/v1/updates/remote": { body: fx.remoteUpdates(true, { os: false, phase: "downloading", received_bytes: 4_404_019, total_bytes: 11_310_592 }) } } },
   render: () => <Updates version="0.1.23" />,
 };
 export const UpdatesVerifying: Story = {
   name: "Updates / Verifying a downloaded release",
-  parameters: { api: { ...hardwareApi(), "GET /api/v1/updates/remote": { body: fx.remoteUpdates(true, { phase: "verifying", received_bytes: 11_310_592, total_bytes: 11_310_592 }) } } },
+  parameters: { api: { ...hardwareApi(), "GET /api/v1/updates/remote": { body: fx.remoteUpdates(true, { os: false, phase: "verifying", received_bytes: 11_310_592, total_bytes: 11_310_592 }) } } },
   render: () => <Updates version="0.1.23" />,
 };
 

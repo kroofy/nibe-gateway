@@ -8,7 +8,7 @@
 //! that must point at this repository's release page reach the UI.
 use serde::{Deserialize, Serialize};
 use std::{
-    io::Read,
+    io::{Read, Write},
     process::{Command, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -35,23 +35,38 @@ pub trait Fetch: Send + Sync {
         limit: usize,
         timeout: Duration,
         progress: &dyn Fn(u64),
-    ) -> Result<Vec<u8>, FetchError>;
-}
-
-pub struct Curl;
-impl Fetch for Curl {
-    fn get(
+    ) -> Result<Vec<u8>, FetchError> {
+        let mut bytes = Vec::new();
+        self.stream(url, accept, limit, timeout, progress, &mut bytes)?;
+        Ok(bytes)
+    }
+    fn stream(
         &self,
         url: &str,
         accept: &str,
         limit: usize,
         timeout: Duration,
         progress: &dyn Fn(u64),
-    ) -> Result<Vec<u8>, FetchError> {
+        out: &mut dyn Write,
+    ) -> Result<u64, FetchError>;
+}
+
+pub struct Curl;
+impl Fetch for Curl {
+    fn stream(
+        &self,
+        url: &str,
+        accept: &str,
+        limit: usize,
+        timeout: Duration,
+        progress: &dyn Fn(u64),
+        out: &mut dyn Write,
+    ) -> Result<u64, FetchError> {
         if !url.starts_with("https://") {
             return Err(FetchError);
         }
         let mut child = Command::new("curl")
+            .arg("--disable")
             .args(["--silent", "--fail", "--location", "--max-redirs", "5"])
             .args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"])
             .args(["--connect-timeout", "15", "--max-time"])
@@ -76,26 +91,29 @@ impl Fetch for Curl {
             .take()
             .ok_or(FetchError)?
             .take(limit as u64 + 1);
-        let mut body = Vec::with_capacity(limit.min(METADATA_LIMIT));
+        let mut received = 0;
         let mut chunk = [0u8; 64 * 1024];
         let read = loop {
             match stdout.read(&mut chunk) {
                 Ok(0) => break Ok(()),
                 Ok(n) => {
-                    body.extend_from_slice(&chunk[..n]);
-                    progress(body.len() as u64);
+                    received += n;
+                    if received > limit || out.write_all(&chunk[..n]).is_err() {
+                        break Err(std::io::Error::other("transfer failed"));
+                    }
+                    progress(received as u64);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(e) => break Err(e),
             }
         };
-        if read.is_err() || body.len() > limit {
+        if read.is_err() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(FetchError);
         }
         match child.wait() {
-            Ok(status) if status.success() => Ok(body),
+            Ok(status) if status.success() => Ok(received as u64),
             _ => Err(FetchError),
         }
     }
@@ -112,6 +130,9 @@ pub struct RemoteRelease {
     pub asset_size: u64,
     /// True when this version is newer than the running gateway.
     pub newer: bool,
+    /// Optional signed Alpine bundle on this same release.
+    pub os_asset_size: Option<u64>,
+    pub os_newer: bool,
 }
 
 #[derive(Clone, Serialize, ToSchema)]
@@ -120,6 +141,9 @@ pub struct RemoteStatus {
     pub enabled: bool,
     pub repository: Option<String>,
     pub current_version: String,
+    /// Read from the running image, independent of the app and the last attempted OS install.
+    pub os_version: Option<String>,
+    pub kernel: Option<String>,
     /// Milliseconds since the Unix epoch of the last completed check, if any.
     pub checked_at_ms: Option<u64>,
     /// Latest published release with a signed gateway asset, from the last successful check.
@@ -143,6 +167,7 @@ pub enum StagePhase {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 pub struct StageProgress {
+    pub os: bool,
     pub phase: StagePhase,
     pub received_bytes: u64,
     pub total_bytes: u64,
@@ -166,16 +191,25 @@ pub struct StageRequest {
     pub version: String,
 }
 
+#[derive(Clone)]
+struct CheckedRelease {
+    release: RemoteRelease,
+    app_url: String,
+    os_url: String,
+}
+
 struct Checked {
     at: Instant,
     at_ms: u64,
-    latest: Option<(RemoteRelease, String)>,
+    latest: Option<CheckedRelease>,
     error: Option<&'static str>,
 }
 
 pub struct Releases {
     repository: Option<String>,
     current: semver::Version,
+    image: Option<String>,
+    kernel: Option<String>,
     fetch: Arc<dyn Fetch>,
     last: Mutex<Option<Checked>>,
     download: Arc<tokio::sync::Mutex<()>>,
@@ -189,6 +223,7 @@ pub enum StageError {
     /// No check, or the requested version is not the latest checked one or not newer.
     NotOffered,
     Download,
+    Rejected,
 }
 
 /// `owner/name` with GitHub's allowed characters; nothing that could change the URL's meaning.
@@ -214,7 +249,16 @@ fn now_ms() -> u64 {
 
 impl Releases {
     pub fn new(repository: Option<String>, fetch: Arc<dyn Fetch>) -> Self {
+        let image = std::fs::read_to_string(nibe_updater::os::IMAGE_VERSION)
+            .ok()
+            .map(|s| s.trim().to_owned());
+        let kernel = image
+            .as_ref()
+            .and_then(|_| std::fs::read_to_string("/proc/sys/kernel/osrelease").ok())
+            .map(|s| s.trim().to_owned());
         Self {
+            image,
+            kernel,
             repository: repository.filter(|r| valid_repository(r)),
             current: semver::Version::parse(env!("CARGO_PKG_VERSION")).expect("workspace version"),
             fetch,
@@ -235,10 +279,12 @@ impl Releases {
             enabled: self.repository.is_some(),
             repository: self.repository.clone(),
             current_version: self.current.to_string(),
+            os_version: self.image.clone(),
+            kernel: self.kernel.clone(),
             checked_at_ms: last.as_ref().map(|c| c.at_ms),
             latest: last
                 .as_ref()
-                .and_then(|c| c.latest.as_ref().map(|l| l.0.clone())),
+                .and_then(|c| c.latest.as_ref().map(|l| l.release.clone())),
             error: last.as_ref().and_then(|c| c.error.map(String::from)),
             downloading: self.download.try_lock().is_err(),
             staging: *self.progress.lock().unwrap(),
@@ -295,11 +341,7 @@ impl Releases {
     }
 
     /// Release metadata → shown release plus its asset download URL.
-    fn parse(
-        &self,
-        repository: &str,
-        body: &[u8],
-    ) -> Result<(RemoteRelease, String), &'static str> {
+    fn parse(&self, repository: &str, body: &[u8]) -> Result<CheckedRelease, &'static str> {
         #[derive(Deserialize)]
         struct Asset {
             name: String,
@@ -338,6 +380,17 @@ impl Releases {
         {
             return Err("invalid_release");
         }
+        let os_name = format!("nibe-os-alpine-{version}.tar");
+        let os_url = format!("{download}{}/{os_name}", release.tag_name);
+        let os_asset_size = release
+            .assets
+            .iter()
+            .find(|a| {
+                a.name == os_name
+                    && a.browser_download_url == os_url
+                    && (1..=nibe_updater::os::MAX_ONLINE_OS).contains(&a.size)
+            })
+            .map(|a| a.size);
         let name = format!("nibe-gateway-{version}.tar");
         let asset = release
             .assets
@@ -357,24 +410,30 @@ impl Releases {
                 && t.bytes()
                     .all(|b| b.is_ascii_digit() || b"-:TZ.+".contains(&b))
         });
-        Ok((
-            RemoteRelease {
+        Ok(CheckedRelease {
+            release: RemoteRelease {
                 newer: version.cmp_precedence(&self.current).is_gt(),
                 version: version.to_string(),
                 url: release.html_url,
                 published_at,
                 asset_size: asset.size,
+                os_asset_size,
+                os_newer: os_asset_size.is_some()
+                    && self
+                        .image
+                        .as_ref()
+                        .is_some_and(|v| nibe_updater::os::newer_os(v, &version.to_string())),
             },
-            asset.browser_download_url,
-        ))
+            app_url: asset.browser_download_url,
+            os_url,
+        })
     }
 
-    /// Download the signed tar of the release shown by the last check. The caller hands it to the updater and
-    /// drops the guard afterwards; until then the status reports the `verifying` phase.
-    pub async fn download(
+    fn begin(
         self: &Arc<Self>,
         version: &str,
-    ) -> Result<(Vec<u8>, StagingGuard), StageError> {
+        os: bool,
+    ) -> Result<(String, u64, StagingGuard), StageError> {
         if self.repository.is_none() {
             return Err(StageError::Disabled);
         }
@@ -383,7 +442,11 @@ impl Releases {
             .clone()
             .try_lock_owned()
             .map_err(|_| StageError::Busy)?;
-        let (release, url) = self
+        let CheckedRelease {
+            release,
+            app_url,
+            os_url,
+        } = self
             .last
             .lock()
             .unwrap()
@@ -391,15 +454,66 @@ impl Releases {
             .and_then(|c| c.latest.clone())
             .ok_or(StageError::NotOffered)?;
         // Only an upgrade is offered here; downgrades stay a deliberate manual upload with confirmation.
-        if release.version != version || !release.newer {
+        if release.version != version || !(if os { release.os_newer } else { release.newer }) {
             return Err(StageError::NotOffered);
         }
         let guard = StagingGuard {
             releases: self.clone(),
             _slot: slot,
         };
-        let total_bytes = release.asset_size;
-        self.set_progress(StagePhase::Downloading, 0, total_bytes);
+        let (url, total_bytes) = if os {
+            (os_url, release.os_asset_size.ok_or(StageError::NotOffered)?)
+        } else {
+            (app_url, release.asset_size)
+        };
+        self.set_progress(os, StagePhase::Downloading, 0, total_bytes);
+        Ok((url, total_bytes, guard))
+    }
+
+    pub async fn stage_os(
+        self: &Arc<Self>,
+        version: String,
+        socket: std::path::PathBuf,
+    ) -> Result<(), StageError> {
+        let (url, size, guard) = self.begin(&version, true)?;
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || {
+            // Keep the staging lock even if the HTTP client disconnects.
+            let _guard = guard;
+            let mut failed = false;
+            let reply = nibe_updater::rpc::stage_os(&socket, version, size, |out| {
+                let received = this.fetch.stream(
+                    &url,
+                    "application/octet-stream",
+                    size as usize,
+                    Duration::from_secs(600),
+                    &|n| this.set_progress(true, StagePhase::Downloading, n, size),
+                    out,
+                );
+                if received != Ok(size) {
+                    failed = true;
+                    return Err(nibe_updater::fail("download failed"));
+                }
+                this.set_progress(true, StagePhase::Verifying, size, size);
+                Ok(())
+            });
+            if failed {
+                Err(StageError::Download)
+            } else if reply.is_ok_and(|r| r.ok) {
+                Ok(())
+            } else {
+                Err(StageError::Rejected)
+            }
+        })
+        .await
+        .unwrap_or(Err(StageError::Rejected))
+    }
+
+    pub async fn download(
+        self: &Arc<Self>,
+        version: &str,
+    ) -> Result<(Vec<u8>, StagingGuard), StageError> {
+        let (url, total_bytes, guard) = self.begin(version, false)?;
         let this = self.clone();
         let body = tokio::task::spawn_blocking(move || {
             this.fetch.get(
@@ -407,7 +521,9 @@ impl Releases {
                 "application/octet-stream",
                 total_bytes as usize,
                 Duration::from_secs(600),
-                &|received| this.set_progress(StagePhase::Downloading, received, total_bytes),
+                &|received| {
+                    this.set_progress(false, StagePhase::Downloading, received, total_bytes)
+                },
             )
         })
         .await
@@ -416,12 +532,13 @@ impl Releases {
         if body.len() as u64 != total_bytes {
             return Err(StageError::Download);
         }
-        self.set_progress(StagePhase::Verifying, total_bytes, total_bytes);
+        self.set_progress(false, StagePhase::Verifying, total_bytes, total_bytes);
         Ok((body, guard))
     }
 
-    fn set_progress(&self, phase: StagePhase, received_bytes: u64, total_bytes: u64) {
+    fn set_progress(&self, os: bool, phase: StagePhase, received_bytes: u64, total_bytes: u64) {
         *self.progress.lock().unwrap() = Some(StageProgress {
+            os,
             phase,
             received_bytes,
             total_bytes,
@@ -440,23 +557,26 @@ mod tests {
         calls: Mutex<Vec<String>>,
     }
     impl Fetch for Canned {
-        fn get(
+        fn stream(
             &self,
             url: &str,
             _: &str,
             limit: usize,
             _: Duration,
             progress: &dyn Fn(u64),
-        ) -> Result<Vec<u8>, FetchError> {
+            out: &mut dyn Write,
+        ) -> Result<u64, FetchError> {
             self.calls.lock().unwrap().push(url.into());
             if let Some(body) = self.bodies.get(url) {
                 progress(body.len() as u64 / 2);
             }
-            self.bodies
+            let bytes = self
+                .bodies
                 .get(url)
                 .filter(|b| b.len() <= limit)
-                .cloned()
-                .ok_or(FetchError)
+                .ok_or(FetchError)?;
+            out.write_all(bytes).map_err(|_| FetchError)?;
+            Ok(bytes.len() as u64)
         }
     }
     async fn body(r: &Arc<Releases>, version: &str) -> Result<Vec<u8>, StageError> {
@@ -487,6 +607,69 @@ mod tests {
         (Arc::new(r), fetch)
     }
 
+    const OS: &str = "https://github.com/o/r/releases/download/v0.2.0/nibe-os-alpine-0.2.0.tar";
+    fn with_os(url: &str, size: u64) -> Arc<Releases> {
+        let mut metadata: serde_json::Value =
+            serde_json::from_slice(&release("v0.2.0", ASSET, 4)).unwrap();
+        metadata["assets"].as_array_mut().unwrap().push(serde_json::json!({"name":"nibe-os-alpine-0.2.0.tar","size":size,"browser_download_url":url}));
+        let (mut r, _) = releases(&[
+            (LATEST, serde_json::to_vec(&metadata).unwrap()),
+            (OS, b"test".to_vec()),
+        ]);
+        let inner = Arc::get_mut(&mut r).unwrap();
+        inner.image = Some("0.1.39".into());
+        inner.current = semver::Version::parse("0.2.0").unwrap();
+        r
+    }
+    #[tokio::test]
+    async fn os_can_be_newer_with_an_up_to_date_app_and_streams_only_the_checked_asset() {
+        use nibe_updater::rpc::{self, Action};
+        use std::os::unix::net::UnixListener;
+        let r = with_os(OS, 4);
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("control.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        assert_eq!(
+            r.stage_os("0.2.0".into(), socket.clone()).await,
+            Err(StageError::NotOffered)
+        );
+        let release = r.check().await.latest.unwrap();
+        assert!(release.os_newer && !release.newer);
+        assert_eq!(release.os_asset_size, Some(4));
+        assert_eq!(
+            r.stage_os("0.2.1".into(), socket.clone()).await,
+            Err(StageError::NotOffered)
+        );
+        let updater = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert!(
+                matches!(rpc::read_action(&mut stream).unwrap(),Action::OsStage{version,size:4} if version=="0.2.0")
+            );
+            rpc::reply(&mut stream, true, serde_json::Value::Null).unwrap();
+            let mut buf = [0; 4];
+            stream.read_exact(&mut buf).unwrap();
+            assert_eq!(&buf, b"test");
+            rpc::finish_os_upload(&mut stream).unwrap();
+            rpc::reply(&mut stream, true, serde_json::Value::Null).unwrap();
+        });
+        r.stage_os("0.2.0".into(), socket).await.unwrap();
+        updater.join().unwrap();
+        assert!(r.status().staging.is_none());
+    }
+    #[tokio::test]
+    async fn malformed_os_asset_does_not_disable_app_updates_or_offer_an_os_install() {
+        for (url, size) in [
+            ("https://other.invalid/nibe-os-alpine-0.2.0.tar", 4),
+            (OS, 0),
+            (OS, nibe_updater::os::MAX_ONLINE_OS + 1),
+        ] {
+            let mut r = with_os(url, size);
+            Arc::get_mut(&mut r).unwrap().current = semver::Version::parse("0.1.39").unwrap();
+            let release = r.check().await.latest.unwrap();
+            assert!(release.newer && !release.os_newer);
+            assert_eq!(release.os_asset_size, None);
+        }
+    }
     #[test]
     fn repository_names_cannot_alter_the_url() {
         assert!(valid_repository("kroofy/nibe-gateway"));

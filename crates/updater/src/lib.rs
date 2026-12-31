@@ -1,4 +1,4 @@
-//! Privileged application-only updater. Root owns this tree; the gateway only
+//! Privileged application and OS updater. Root owns this tree; the gateway only
 //! talks to the fixed Unix socket. No shell commands or client-supplied paths.
 pub mod artifact;
 pub mod os;

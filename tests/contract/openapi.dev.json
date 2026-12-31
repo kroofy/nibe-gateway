@@ -2577,6 +2577,18 @@
             "description": "True when this version is newer than the running gateway.",
             "type": "boolean"
           },
+          "os_asset_size": {
+            "description": "Optional signed Alpine bundle on this same release.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "os_newer": {
+            "type": "boolean"
+          },
           "published_at": {
             "type": [
               "string",
@@ -2596,7 +2608,8 @@
           "version",
           "url",
           "asset_size",
-          "newer"
+          "newer",
+          "os_newer"
         ],
         "type": "object"
       },
@@ -2629,6 +2642,12 @@
               "null"
             ]
           },
+          "kernel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "latest": {
             "oneOf": [
               {
@@ -2638,6 +2657,13 @@
                 "$ref": "#/components/schemas/RemoteRelease",
                 "description": "Latest published release with a signed gateway asset, from the last successful check."
               }
+            ]
+          },
+          "os_version": {
+            "description": "Read from the running image, independent of the app and the last attempted OS install.",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "repository": {
@@ -2831,6 +2857,9 @@
       },
       "StageProgress": {
         "properties": {
+          "os": {
+            "type": "boolean"
+          },
           "phase": {
             "$ref": "#/components/schemas/StagePhase"
           },
@@ -2846,6 +2875,7 @@
           }
         },
         "required": [
+          "os",
           "phase",
           "received_bytes",
           "total_bytes"
@@ -3321,7 +3351,7 @@
       "name": "MIT"
     },
     "title": "NIBE Gateway API",
-    "version": "0.1.38"
+    "version": "0.1.39"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -5422,6 +5452,94 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": []
+      }
+    },
+    "/api/v1/updates/os/activate": {
+      "post": {
+        "description": "Install the specified staged OS to the inactive slot and reboot once. Check updates/status after signing in again for the trial outcome.",
+        "operationId": "os_activate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthErrorBody"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": []
+      }
+    },
+    "/api/v1/updates/os/stage": {
+      "post": {
+        "description": "Stream and verify the newer signed OS bundle shown by the last release check. Does not write a slot or reboot.",
+        "operationId": "os_stage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthErrorBody"
+                }
+              }
+            },
+            "description": ""
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthErrorBody"
                 }
               }
             },

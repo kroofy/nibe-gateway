@@ -142,7 +142,15 @@ pidfile.write_text(str(process.pid))
         for path in ["/api/v1/updates/status", "/api/v1/diagnostics/support", "/api/v1/diagnostics/developer"]:
             request(path, expected=401, authenticated=False)
         request("/api/v1/updates/upload", b"untrusted", expected=401, headers={"X-Setup-Token": token}, authenticated=False)
+        os_routes = ["/api/v1/updates/os/stage", "/api/v1/updates/os/activate"]
+        for path in os_routes:
+            request(path, {"version": VERSION}, expected=401, authenticated=False)
         request("/api/v1/setup/admin", {"password": PASSWORD}, headers={"X-Setup-Token": token})
+        for path in os_routes:
+            request(path, {"version": VERSION}, expected=403, headers={"X-Requested-With": "invalid"})
+            request(path, {"version": VERSION, "path": "/tmp/other.tar"}, expected=422)
+            request(path, {"version": VERSION}, expected=409)  # No OS capability on custom roots.
+        assert "os" not in request("/api/v1/updates/status")["state"]
         assert request("/api/v1/updates/status")["available"]
         request("/api/v1/updates/activate", {}, expected=403, headers={"X-Requested-With": "invalid"})
         request("/api/v1/updates/activate", {}, expected=409)

@@ -41,6 +41,19 @@ NIBE_SMOKE=1 scripts/build-alpine-os-bundle.sh ~/.config/nibe-gateway/release.ke
 
 ### OS update
 
+With both the app and OS at 0.1.39 or later, press **Check for updates** on **Updates**. In
+**Operating system**, download and verify the bundle. You can leave the Pi running at this point.
+When ready for a brief interruption, press **Install OS … and reboot** and confirm. Keep the Pi powered.
+After it reconnects, sign in again to check the running OS, kernel and trial result. The application
+and OS have independent slots. Restoring a previous app leaves the installed OS in place.
+
+**One-time upgrade for older Alpine images.** Install the app through **Updates** and wait for its
+startup checks to finish. The privileged updater lives on the OS partition. Through OS 0.1.38 it
+accepts application updates from the gateway and requires SSH for OS installs. Use **Access** to
+add your SSH public key if needed. Follow the instructions in **Updates → Operating system** or
+use the commands below for OS 0.1.39 or later. This includes the early date-numbered Alpine images.
+The existing SD card, settings, app and history stay in place.
+
 For an existing Alpine gateway, download the signed OS bundle and its `.sha256` from the release.
 From the repository root, put both files in `target/alpine/`, replace `VERSION` with the release
 number and set the SSH host to your gateway. You need `zstd` locally, SSH access and the matching

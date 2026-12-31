@@ -62,6 +62,27 @@ JSON config) points a gateway at a fork; `none` / `null` turns the check off. No
 | Ask GitHub for the latest release | `POST /api/v1/updates/remote/check` |
 | Download and stage it | `POST /api/v1/updates/remote/stage` `{"version":"x.y.z"}` |
 
+### OS updates
+
+See [OS update](image-build.md#os-update) for the one-time SSH step on older images. The same
+admin and CSRF requirements apply to both update types. The release check compares the OS bundle
+against `/usr/share/nibe-gateway/image-version` even if the application is already current.
+`GET /api/v1/updates/remote` reports `os_version`, `kernel`, `latest.os_asset_size` and `latest.os_newer`.
+`GET /api/v1/updates/status` includes `state.os` on a capable updater, with the running slot,
+staged version and last trial state. A failed trial's version is the attempted version.
+
+1. `POST /api/v1/updates/os/stage` with `{"version":"x.y.z"}` downloads the checked stable
+   `nibe-os-alpine-x.y.z.tar` from the configured repository. The daemon streams up to 96 MiB
+   into an unlinked file on the data partition and checks the signed manifest, compatibility,
+   expected version and both SHA-256 hashes. A daemon restart drops this temporary download.
+2. After confirmation, `POST /api/v1/updates/os/activate` with the same version writes the inactive
+   slot through the existing installer. HTTP 202 means the trial is armed. The daemon then reboots
+   the Pi. After login, wait for `state.os.state.phase` to become `committed` or `failed`.
+   The trial checks network, gateway health and provisioned access before changing the boot default.
+   Shared firmware remains unchanged.
+
+### App updates and diagnostics
+
 The Updates page uploads/stages, then separately asks for activation. Older signed
 semantic versions require the explicit downgrade checkbox, upload query flag
 `?confirm_downgrade=true`, or local updater client `--confirm-downgrade`.

@@ -254,6 +254,10 @@ fn kmsg(line: &str) {
 }
 
 /// Stop the gateway, sync, RESTART2. Returns only if the kernel refused the reboot.
+pub fn reboot_into_trial() -> io::Error {
+    tryboot_now(&crate::SystemRunner, "0 tryboot", Duration::from_secs(60))
+}
+
 fn tryboot_now(runner: &dyn Runner, argument: &str, stop_timeout: Duration) -> io::Error {
     let openrc = Init::OpenRc;
     match openrc.run(runner, Service::Gateway, Action::Stop, stop_timeout) {
