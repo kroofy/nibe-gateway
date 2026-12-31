@@ -6,13 +6,15 @@ also carries the fresh-card image (`nibe-gateway-alpine-<version>.img.xz`) for n
 app update (`nibe-gateway-<version>.tar`) for the gateway's Updates page. Starting with 0.1.38,
 releases also include a signed OS bundle (`nibe-os-alpine-<version>.tar`) for existing Alpine gateways.
 
-## 0.1.39 — Unreleased
+## 0.1.39 — 2026-12-31
 
-- **Updates** now shows the installed OS and Linux kernel separately from the gateway app.
-  Check for both updates with one click. Downloading and verifying an OS bundle leaves the Pi running.
-  Installing it requires confirmation and briefly interrupts pump communication during reboot.
-- **Existing Alpine gateways** need one OS install over SSH to enable future OS updates in the browser.
-  Install the app first and open **Updates → Operating system** for instructions. Keep the existing SD card.
+- **Check for app and OS updates together.** The Updates page shows the installed gateway app,
+  operating system and Linux kernel. It can offer an OS upgrade even when the app is up to date.
+- **Choose when to reboot.** Download and verify the signed OS bundle while the gateway keeps
+  running. Installation requires confirmation. The reboot briefly interrupts pump communication
+  and may trigger alarm 251.
+- **Follow the trial after restart.** Sign in again to see whether the new OS passed its checks.
+  If the trial fails, the Pi returns to the previous OS. Settings and history stay on the SD card.
 
 ## 0.1.38 — 2026-12-31
 
