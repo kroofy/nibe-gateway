@@ -6,6 +6,16 @@ also carries the fresh-card image (`nibe-gateway-alpine-<version>.img.xz`) for n
 app update (`nibe-gateway-<version>.tar`) for the gateway's Updates page. Starting with 0.1.38,
 releases also include a signed OS bundle (`nibe-os-alpine-<version>.tar`) for existing Alpine gateways.
 
+## 0.1.40 — Unreleased
+
+- **One confirmation for app and OS updates.** Once both components run 0.1.40 or later,
+  choose **Install app and OS** on the Updates page. The gateway verifies both downloads,
+  checks the new app, then reboots the Pi to try the new OS. Pump communication pauses
+  and alarm 251 may appear.
+- **Retry just the part that needs updating.** If the app fails its checks, the OS stays
+  untouched. If the OS trial fails, the new app stays installed on the previous OS.
+  Sign in again and check for updates to retry. Settings and history stay on the card.
+
 ## 0.1.39 — 2026-12-31
 
 - **Check for app and OS updates together.** The Updates page shows the installed gateway app,

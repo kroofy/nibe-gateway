@@ -142,7 +142,7 @@ pidfile.write_text(str(process.pid))
         for path in ["/api/v1/updates/status", "/api/v1/diagnostics/support", "/api/v1/diagnostics/developer"]:
             request(path, expected=401, authenticated=False)
         request("/api/v1/updates/upload", b"untrusted", expected=401, headers={"X-Setup-Token": token}, authenticated=False)
-        os_routes = ["/api/v1/updates/os/stage", "/api/v1/updates/os/activate"]
+        os_routes = ["/api/v1/updates/os/stage", "/api/v1/updates/os/activate", "/api/v1/updates/release/activate"]
         for path in os_routes:
             request(path, {"version": VERSION}, expected=401, authenticated=False)
         request("/api/v1/setup/admin", {"password": PASSWORD}, headers={"X-Setup-Token": token})

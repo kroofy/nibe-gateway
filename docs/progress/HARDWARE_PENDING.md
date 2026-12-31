@@ -1062,3 +1062,21 @@ Physical timing and power interruption remain unverified; no hardware writes per
   trace appeared. The emulated hardware profile had no gateway readiness or working watchdog
   (the test disables the watchdog in the emulated device tree). The ARM1176 simulator passed
   HTTP readiness, authenticated setup and status, and shutdown. Real hardware results above.
+
+## HP-51 — Combined app and OS installation (0.1.40, pending hardware)
+
+Local tests use temporary slots and simulated browser responses. No combined update has run on a Pi.
+
+1. On a bench Pi with 0.1.39, install the new signed app, sign in and wait for app probation
+   to complete. Check for updates again and install the matching OS. After the trial commits,
+   verify both versions and that GET /api/v1/updates/status returns state.os.combined = true.
+2. With a newer signed app and OS in the configured release repository, check for updates.
+   Cancel once and verify no staging or restart. Confirm **Install app and OS** once. Check
+   OS staging, app staging, then release activation in the browser's network log. Expect one
+   app restart followed by one Pi reboot. Confirm the page waits past the app restart.
+3. Sign in again. Check both versions, OS slot and kernel, app phase complete and OS phase
+   committed. Verify saved settings, history, SSH and configured remote access. On an approved
+   F730 run, record the communication gap, any 251 and recovery through a full poll round.
+4. On a spare card with a bench signing key, try a failing app and verify no OS write or reboot.
+   Then try a healthy app with a failing OS trial. Verify fallback to the previous OS with the
+   updated app still running. Check again and verify only the OS needs installing.

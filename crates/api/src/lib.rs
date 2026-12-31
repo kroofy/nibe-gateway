@@ -528,6 +528,8 @@ async fn events(
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Health {
     pub process_instance: String,
+    /// The app can restart before the Pi reboots into a new OS.
+    pub os_version: Option<String>,
     pub status: String,
     pub ready: bool,
     pub version: String,
@@ -561,6 +563,7 @@ async fn health(
         },
         Json(Health {
             process_instance: PROCESS_INSTANCE.clone(),
+            os_version: releases::IMAGE_VERSION.clone(),
             status: if ready { "ok" } else { "starting" }.into(),
             ready,
             version: env!("CARGO_PKG_VERSION").into(),

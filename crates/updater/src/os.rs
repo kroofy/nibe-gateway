@@ -473,6 +473,36 @@ impl OsUpdater {
         })
     }
 
+    /// Called with the daemon's mutation lock held through both steps. A successful
+    /// finish_activate can also mean a successful rollback, so check the final phase.
+    pub fn activate_release(
+        &self,
+        app: &mut crate::Updater,
+        service: &mut dyn crate::ServiceManager,
+        staged: StagedOs,
+        current: &str,
+        version: &str,
+        accepted: impl FnOnce(),
+    ) -> Result<()> {
+        self.ensure_committed_slot()?;
+        if self.state()?.phase == OsPhase::Trying
+            || staged.version != version
+            || !newer_os(current, version)
+            || app.state.version.as_deref() != Some(version)
+            || !newer_os(&app.manifest(app.state.active)?.version, version)
+        {
+            return Err(fail("expected matching app and OS upgrades"));
+        }
+        app.prepare_activate()?;
+        accepted();
+        app.finish_activate(service, &mut crate::NoFault)?;
+        if app.state.phase != crate::Phase::Complete {
+            return Err(fail("app rolled back, skipping OS trial"));
+        }
+        self.activate(staged, current, version)?;
+        Ok(())
+    }
+
     pub fn activate(&self, staged: StagedOs, current: &str, version: &str) -> Result<Slot> {
         if staged.version != version || !newer_os(current, version) {
             return Err(fail("staged OS version changed"));
@@ -844,6 +874,121 @@ mod tests {
         });
         assert!(!r.path("boot/tryboot.txt").exists());
     }
+    #[test]
+    fn release_requires_matching_signatures_and_app_probation_before_tryboot() {
+        use crate::{artifact, NoFault, Phase, ServiceManager, Updater};
+        struct Service {
+            healthy: bool,
+            tryboot: PathBuf,
+        }
+        impl ServiceManager for Service {
+            fn restart(&mut self) -> Result<()> {
+                Ok(())
+            }
+            fn ready(&mut self, _: &str, _: &str) -> Result<bool> {
+                Ok(true)
+            }
+            fn probation(
+                &mut self,
+                _: &str,
+                _: &str,
+                _: &mut dyn FnMut() -> Result<bool>,
+            ) -> Result<bool> {
+                assert!(!self.tryboot.exists());
+                Ok(self.healthy)
+            }
+        }
+        let r = rig(Slot::A);
+        let mut service = Service {
+            healthy: false,
+            tryboot: r.path("boot/tryboot.txt"),
+        };
+        let bundle = fs::read(r.bundle("signed.tar")).unwrap();
+        let stage = || {
+            r.os.stage(
+                &mut bundle.as_slice(),
+                bundle.len() as u64,
+                "0.1.40",
+                "0.2.0",
+            )
+            .unwrap()
+        };
+        let app_release = |version| {
+            let mut payload = tar::Builder::new(Vec::new());
+            artifact::append(&mut payload, "nibe-gateway", b"binary").unwrap();
+            artifact::append(&mut payload, "admin/index.html", b"ui").unwrap();
+            artifact::sign(
+                &payload.into_inner().unwrap(),
+                version,
+                artifact::PI_TARGET,
+                &r.secret,
+            )
+            .unwrap()
+        };
+        let mut app = Updater::open(&r.path("app"), r.os.public, artifact::PI_TARGET).unwrap();
+        let factory = r.path("app/releases/slot-a");
+        fs::create_dir(&factory).unwrap();
+        let old =
+            artifact::verify(&app_release("0.1.40"), &r.os.public, artifact::PI_TARGET).unwrap();
+        fs::write(factory.join("manifest.json"), old.manifest_bytes).unwrap();
+        fs::write(factory.join("nibe-gateway"), b"binary").unwrap();
+        app.initialize().unwrap();
+
+        app.stage(&app_release("0.1.41"), &mut NoFault).unwrap();
+        assert!(r
+            .os
+            .activate_release(
+                &mut app,
+                &mut service,
+                stage(),
+                "0.1.40",
+                "0.2.0",
+                || panic!("wrong app")
+            )
+            .is_err());
+        assert!(r
+            .os
+            .activate_release(
+                &mut app,
+                &mut service,
+                stage(),
+                "0.1.40",
+                "0.1.41",
+                || panic!("wrong OS")
+            )
+            .is_err());
+        assert_eq!(app.state.phase, Phase::Staged);
+
+        for healthy in [false, true] {
+            service.healthy = healthy;
+            app.stage(&app_release("0.2.0"), &mut NoFault).unwrap();
+            let mut accepted = false;
+            let result =
+                r.os.activate_release(&mut app, &mut service, stage(), "0.1.40", "0.2.0", || {
+                    accepted = true
+                });
+            assert!(accepted);
+            assert_eq!(result.is_ok(), healthy);
+            assert_eq!(service.tryboot.exists(), healthy);
+            if !healthy {
+                assert_eq!(app.state.phase, Phase::RolledBack);
+                assert_eq!(r.os.state().unwrap().phase, OsPhase::Idle);
+                assert_eq!(
+                    fs::read(r.path(&format!("dev/{DISK}-04"))).unwrap(),
+                    vec![0; 8192]
+                );
+            }
+        }
+        assert_eq!(app.state.phase, Phase::Complete);
+        assert_eq!(r.os.state().unwrap().phase, OsPhase::Trying);
+        r.boot_into(Slot::B);
+        let state =
+            r.os.confirm(&mut || Ok(true), &mut || panic!("unexpected reboot"))
+                .unwrap();
+        assert_eq!(state.phase, OsPhase::Committed);
+        assert_eq!(state.version, app.state.version);
+    }
+
     #[test]
     fn online_stage_is_inert_and_activation_is_bound_to_the_checked_release() {
         let r = rig(Slot::A);

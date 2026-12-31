@@ -148,6 +148,7 @@ fn main() -> Result<()> {
                         serde_json::from_slice(&fs::read(root.join("update-state/state.json"))?)?;
                     if let Some(os) = &os {
                         let mut status = os.status()?;
+                        status["combined"] = serde_json::json!(true);
                         status["staged"] = serde_json::json!(staged_os
                             .lock()
                             .unwrap()
@@ -177,14 +178,24 @@ fn main() -> Result<()> {
                         );
                     }
                 }
-                if matches!(action, Action::OsStage { .. } | Action::OsActivate { .. }) {
+                if let Action::OsStage { ref version, .. }
+                | Action::OsActivate { ref version }
+                | Action::ActivateRelease { ref version } = action
+                {
                     let os = os
                         .as_ref()
                         .ok_or_else(|| nibe_updater::fail("no OS updater"))?;
-                    if !matches!(
+                    let stable = matches!(
                         updater.state.phase,
                         Phase::Idle | Phase::Complete | Phase::RolledBack | Phase::Failed
-                    ) {
+                    );
+                    // A restart can leave the staged app but lose the temporary OS file.
+                    let allowed = match action {
+                        Action::ActivateRelease { .. } => updater.state.phase == Phase::Staged,
+                        Action::OsStage { .. } => stable || updater.state.phase == Phase::Staged,
+                        _ => stable,
+                    };
+                    if !allowed {
                         return rpc::reply(
                             &mut stream,
                             false,
@@ -193,9 +204,9 @@ fn main() -> Result<()> {
                     }
                     let image = fs::read_to_string(IMAGE_VERSION)?;
                     let current = image.trim();
-                    if let Action::OsStage { version, size } = action {
+                    if let Action::OsStage { size, .. } = action {
                         staged_os.lock().unwrap().take();
-                        let staged = rpc::receive_os(&mut stream, os, size, current, &version)?;
+                        let staged = rpc::receive_os(&mut stream, os, size, current, version)?;
                         *staged_os.lock().unwrap() = Some(staged);
                         drop(updater);
                         return rpc::reply(
@@ -204,26 +215,38 @@ fn main() -> Result<()> {
                             serde_json::json!({"outcome":"staged"}),
                         );
                     }
-                    if let Action::OsActivate { version } = action {
-                        let staged = staged_os
-                            .lock()
-                            .unwrap()
-                            .take_if(|s| s.version == version)
-                            .ok_or_else(|| nibe_updater::fail("OS not staged"))?;
-                        os.activate(staged, current, &version)?;
-                        // Durable tryboot intent survives the caller. Never fork from this threaded daemon.
+                    let staged = staged_os
+                        .lock()
+                        .unwrap()
+                        .take_if(|s| &s.version == version)
+                        .ok_or_else(|| nibe_updater::fail("OS not staged"))?;
+                    let mut accept = || {
                         let _ = rpc::reply(
                             &mut stream,
                             true,
                             serde_json::json!({"outcome":"accepted"}),
                         );
-                        std::thread::sleep(Duration::from_secs(2));
-                        let error = init::reboot_into_trial();
-                        eprintln!("OS reboot failed: {error}");
-                        // RESTART2 returned, so we are still on the original slot. Disarm the trial.
-                        os.confirm(&mut || Ok(false), &mut || Ok(()))?;
-                        return Ok(());
+                    };
+                    if matches!(action, Action::ActivateRelease { .. }) {
+                        os.activate_release(
+                            &mut updater,
+                            service_factory().as_mut(),
+                            staged,
+                            current,
+                            version,
+                            accept,
+                        )?;
+                    } else {
+                        os.activate(staged, current, version)?;
+                        accept();
                     }
+                    // Never fork from this threaded daemon.
+                    std::thread::sleep(Duration::from_secs(2));
+                    let error = init::reboot_into_trial();
+                    eprintln!("OS reboot failed: {error}");
+                    // RESTART2 returned, so we are still on the original slot. Disarm the trial.
+                    os.confirm(&mut || Ok(false), &mut || Ok(()))?;
+                    return Ok(());
                 }
                 let mut service = service_factory();
                 if matches!(action, Action::Upload | Action::UploadDowngrade) {

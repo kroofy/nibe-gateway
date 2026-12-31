@@ -119,6 +119,7 @@ export const api = {
   checkRemoteUpdates: () => request<RemoteStatus>("/api/v1/updates/remote/check", {}),
   stageRemoteUpdate: (version: string) => request<UpdateStatus>("/api/v1/updates/remote/stage", {version}),
   stageOs: (version: string) => request("/api/v1/updates/os/stage", { version }),
+  activateRelease: (version: string) => request("/api/v1/updates/release/activate", { version }),
   activateOs: (version: string) => request("/api/v1/updates/os/activate", { version }),
   activate: () => request("/api/v1/updates/activate", {}),
   rollback: () => request("/api/v1/updates/rollback", {}),
@@ -180,6 +181,7 @@ export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "The request failed.";
 
 export type OsStatus = {
+  combined?: boolean;
   running: "a" | "b" | null;
   staged: string | null;
   state: { phase: "idle" | "trying" | "committed" | "failed"; version: string | null; to: "a" | "b" | null };

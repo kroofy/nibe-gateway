@@ -2,7 +2,7 @@
 // intent survives the login screen and the reload into the new admin UI in sessionStorage.
 const KEY = "nibe-gateway.pending-update";
 
-export type PendingUpdate = { version: string; from: string; at: number };
+export type PendingUpdate = { version: string; from: string; at: number; os?: boolean };
 
 export function pendingUpdate(): PendingUpdate | null {
   try {
@@ -13,9 +13,9 @@ export function pendingUpdate(): PendingUpdate | null {
   }
 }
 
-export function rememberPendingUpdate(version: string, from: string) {
+export function rememberPendingUpdate(version: string, from: string, os = false) {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify({ version, from, at: Date.now() }));
+    sessionStorage.setItem(KEY, JSON.stringify({ version, from, os, at: Date.now() }));
   } catch {
     // Private mode without storage: the flow still works, only the login-screen hint is lost.
   }

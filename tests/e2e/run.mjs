@@ -1,4 +1,5 @@
-// Real-browser integration against a fresh simulated gateway. No mocked API responses.
+// Real-browser integration against a fresh simulated gateway. Only the dedicated Pi update tab stubs responses.
+import { checkUpdates } from "./updates.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -315,6 +316,7 @@ try {
       await shot("updates");
     },
   );
+  await step("one confirmation for both components and OS-only retry (simulated Pi)", () => checkUpdates(context, expect));
   await step("history page renders chart controls and an empty state", async () => {
     await navigate("History");
     await expect(page.getByRole("group", { name: "Time range" })).toBeVisible();

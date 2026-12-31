@@ -247,6 +247,7 @@ export type Health = {
   "device_degraded": boolean;
   "device_fatal": boolean;
   "last_frame_age_ms"?: number | null;
+  "os_version"?: string | null;
   "poll_rounds"?: number | null;
   "process_instance": string;
   "ready": boolean;

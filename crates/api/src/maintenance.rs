@@ -50,6 +50,7 @@ pub fn router(state: Maintenance) -> Router {
         .route("/api/v1/updates/remote/stage", post(remote_stage))
         .route("/api/v1/updates/os/stage", post(os_stage))
         .route("/api/v1/updates/os/activate", post(os_activate))
+        .route("/api/v1/updates/release/activate", post(release_activate))
         .route("/api/v1/updates/activate", post(activate))
         .route("/api/v1/updates/rollback", post(rollback))
         .route("/api/v1/system/restart", post(restart))
@@ -251,6 +252,22 @@ async fn os_activate(
     .await?;
     Ok((StatusCode::ACCEPTED, Json(Accepted { accepted: true })))
 }
+#[utoipa::path(post,path="/api/v1/updates/release/activate",request_body=crate::releases::StageRequest,description="Activate the matching staged app and OS. After acceptance the updater checks the app, then installs and reboots into the OS trial only if the app passed. Check both outcomes after signing in again.",responses((status=202,body=Accepted),(status=409,body=crate::auth::AuthErrorBody)))]
+async fn release_activate(
+    State(state): State<Maintenance>,
+    json: Result<Json<crate::releases::StageRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<Accepted>), AuthError> {
+    let request = json_body(json)?;
+    call(
+        &state,
+        Action::ActivateRelease {
+            version: request.version,
+        },
+        Bytes::new(),
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, Json(Accepted { accepted: true })))
+}
 #[utoipa::path(post,path="/api/v1/updates/activate",description="Independent updater completes after gateway restart. Session expires on restart; log in again to inspect status.",responses((status=202,body=Accepted)))]
 async fn activate(
     State(state): State<Maintenance>,
@@ -402,6 +419,7 @@ async fn capture(
     remote_stage,
     os_stage,
     os_activate,
+    release_activate,
     activate,
     rollback,
     restart,

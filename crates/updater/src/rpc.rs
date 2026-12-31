@@ -18,6 +18,7 @@ pub enum Action {
     Restart,
     OsStage { version: String, size: u64 },
     OsActivate { version: String },
+    ActivateRelease { version: String },
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Reply {
@@ -78,7 +79,7 @@ pub fn stage_os(
     stream.write_all(&[1])?;
     Ok(serde_json::from_slice(&receive(&mut stream, 65536)?)?)
 }
-/// Called under the daemon's mutation lock. No boot changes are made until OsActivate.
+/// Called under the daemon's mutation lock. No boot changes are made until an explicit activation.
 pub fn receive_os(
     stream: &mut UnixStream,
     os: &crate::os::OsUpdater,

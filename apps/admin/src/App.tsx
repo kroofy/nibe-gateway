@@ -16,7 +16,7 @@ import { Integrations } from "./pages/Integrations";
 import { Overview } from "./pages/Overview";
 import { Readings } from "./pages/Readings";
 import { Registers } from "./pages/Registers";
-import { Updates } from "./pages/Updates";
+import { Updates, RestartProgress, type Restart } from "./pages/Updates";
 import { Wifi } from "./pages/Wifi";
 import {
   AppShell, AuthLayout, Badge, Brand, Button, LiveStatus, NavItem, Notice, PageContent, PageFooter, PageHeading, Panel,
@@ -24,6 +24,7 @@ import {
 } from "./ui";
 
 export default function App() {
+  const [restart, setRestart] = useState<Restart | null>(null);
   const [page, setPage] = useState<Page>(pageFromHash);
   const [auth, setAuth] = useState<AuthStatus | "checking" | "unavailable" | "error">("checking");
   const [authError, setAuthError] = useState("");
@@ -51,7 +52,7 @@ export default function App() {
     };
   }, [checkAuth]);
   const allowed = auth === "unavailable" || (typeof auth === "object" && auth.authenticated);
-  const state = useDevice(allowed);
+  const state = useDevice(allowed && !restart);
   useEffect(() => {
     if (!allowed) return;
     // /health reports the running release; it is what the updater checks too. Polled so an open tab
@@ -68,8 +69,8 @@ export default function App() {
   // After an update this tab installed, load the new admin UI as soon as the gateway reports that version.
   const installing = pendingUpdate();
   useEffect(() => {
-    if (outdated && installing?.version === version) location.reload();
-  }, [outdated, installing?.version, version]);
+    if (!restart && outdated && installing?.version === version) location.reload();
+  }, [restart, outdated, installing?.version, version]);
   async function logout() {
     try {
       await api.logout();
@@ -78,13 +79,15 @@ export default function App() {
       setAuthError(errorMessage(err));
     }
   }
+  if (restart) return <AuthLayout footnote="Keep the Pi powered until the update finishes.">
+    <RestartProgress restart={restart} />
+  </AuthLayout>;
   if (!allowed)
     return (
       <AuthLayout footnote="Local administration · No cloud account required">
         {installing && (
           <Notice>
-            Installing version {installing.version}. The gateway restarts and is back in about a minute; sign in
-            again then.
+            Sign in to check the {installing.os ? "app and OS" : "app"} update to {installing.version}.
           </Notice>
         )}
         {auth === "checking" ? (
@@ -174,7 +177,7 @@ export default function App() {
             {page === "Wi-Fi setup" && <Wifi />}
             {page === "Access" && <Access />}
             {page === "Integrations" && <Integrations />}
-            {page === "Updates" && <Updates version={version} />}
+            {page === "Updates" && <Updates version={version} onRestart={setRestart} />}
             {page === "Audit log" && <Audit />}
             {page === "Diagnostics" && <Diagnostics device={device} />}
             {page === "Debug" && <Debug />}

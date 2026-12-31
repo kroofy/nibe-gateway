@@ -247,11 +247,16 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+pub(crate) static IMAGE_VERSION: std::sync::LazyLock<Option<String>> =
+    std::sync::LazyLock::new(|| {
+        std::fs::read_to_string(nibe_updater::os::IMAGE_VERSION)
+            .ok()
+            .map(|s| s.trim().to_owned())
+    });
+
 impl Releases {
     pub fn new(repository: Option<String>, fetch: Arc<dyn Fetch>) -> Self {
-        let image = std::fs::read_to_string(nibe_updater::os::IMAGE_VERSION)
-            .ok()
-            .map(|s| s.trim().to_owned());
+        let image = IMAGE_VERSION.clone();
         let kernel = image
             .as_ref()
             .and_then(|_| std::fs::read_to_string("/proc/sys/kernel/osrelease").ok())

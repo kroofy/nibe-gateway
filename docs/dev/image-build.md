@@ -41,16 +41,21 @@ NIBE_SMOKE=1 scripts/build-alpine-os-bundle.sh ~/.config/nibe-gateway/release.ke
 
 ### OS update
 
-With both the app and OS at 0.1.39 or later, press **Check for updates** on **Updates**. In
-**Operating system**, download and verify the bundle. You can leave the Pi running at this point.
-When ready for a brief interruption, press **Install OS … and reboot** and confirm. Keep the Pi powered.
-After it reconnects, sign in again to check the running OS, kernel and trial result. The application
-and OS have independent slots. Restoring a previous app leaves the installed OS in place.
+With both the app and OS at 0.1.40 or later, open **Updates**, press **Check for updates**,
+then **Install app and OS**. Confirm once and keep the page open until installation starts.
+The app restarts first. Once it passes its checks, the Pi reboots for the OS trial. Keep the
+Pi powered. Pump communication pauses and alarm 251 may appear. After it reconnects, sign in
+again to check both versions, the kernel and the trial result. If one component is current,
+the page offers only the other. Restoring a previous app leaves the installed OS in place.
+
+**From 0.1.39**, use the existing application update first. Sign in again, wait for the app's
+startup checks, then **Check for updates** and **Install OS**. This brings the updater itself
+onto the combined flow for future releases. No SSH or card swap is needed for this step.
 
 **One-time upgrade for older Alpine images.** Install the app through **Updates** and wait for its
 startup checks to finish. The privileged updater lives on the OS partition. Through OS 0.1.38 it
 accepts application updates from the gateway and requires SSH for OS installs. Use **Access** to
-add your SSH public key if needed. Follow the instructions in **Updates → Operating system** or
+add your SSH public key if needed. Follow the instructions in **Updates → How to enable OS updates** or
 use the commands below for OS 0.1.39 or later. This includes the early date-numbered Alpine images.
 The existing SD card, settings, app and history stay in place.
 

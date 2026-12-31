@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { api, errorMessage, request } from "../api";
-import type { OsStatus, UpdateStatus } from "../api";
-import type { RemoteStatus } from "../schema";
-import { clearPendingUpdate, pendingUpdate, rememberPendingUpdate } from "../lib/pendingUpdate";
+import type { UpdateStatus } from "../api";
+import type { Health, RemoteStatus } from "../schema";
+import { type PendingUpdate, clearPendingUpdate, pendingUpdate, rememberPendingUpdate } from "../lib/pendingUpdate";
 import {
   ActionMessages, ActionRow, Badge, Button, CheckboxField, CodeBlock, Disclosure, FactList, Field, FieldHelp, InlineLink, Notice,
   Panel, PanelDescription, ProgressBar,
@@ -11,16 +11,43 @@ import {
 import type { BadgeTone } from "../ui";
 
 /** What the install flow on this page is doing right now. */
-type OsStep = "os-download" | "os-install" | "os-reboot";
-type Step = OsStep | "downloading" | "uploading" | "installing" | "restarting" | null;
+type Step = "os-download" | "downloading" | "uploading" | "installing" | null;
+export type Restart = { version: string; combined: boolean; oldProcess: string };
 
-export function Updates({ version }: { version: string }) {
+// The new app can answer /health for several minutes before the Pi reboots.
+// Keep this screen outside the signed-in UI so an expired session cannot interrupt it.
+export function RestartProgress({ restart }: { restart: Restart }) {
+  const [appReady, setAppReady] = useState(false);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    // A failed OS write or fallback can leave the new app running on the old
+    // OS. After the probation window, return to status even in that case.
+    const deadline = Date.now() + 15 * 60_000;
+    const timeout = setTimeout(() => setSlow(true), 180_000);
+    const timer = setInterval(() => {
+      void request<Health>("/health").then(health => {
+        if (!health.ready || health.process_instance === restart.oldProcess) return;
+        if (!restart.combined || health.os_version === restart.version || health.version !== restart.version || Date.now() > deadline) {
+          location.reload();
+        } else {
+          setAppReady(true);
+        }
+      }).catch(() => {});
+    }, 2500);
+    return () => { clearInterval(timer); clearTimeout(timeout); };
+  }, [restart]);
+  return <Panel title={"Installing " + restart.version}>
+    <ProgressBar label={appReady ? "Waiting for the Pi to reboot" : "Waiting for the gateway to restart"} />
+    <PanelDescription>{restart.combined && "The updater checks the new app before installing the OS. "}This can take several minutes. Sign in again after the page reloads to check the result.</PanelDescription>
+    {slow && <Button variant="secondary" onClick={() => location.reload()}>Reconnect and check status</Button>}
+  </Panel>;
+}
+
+export function Updates({ version, onRestart }: { version: string; onRestart: (restart: Restart) => void }) {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [remote, setRemote] = useState<RemoteStatus | null>(null);
   const [step, setStep] = useState<Step>(null);
-  const [oldProcess, setOldProcess] = useState("");
   const [target, setTarget] = useState("");
-  const [slowRestart, setSlowRestart] = useState(false);
   const [pending] = useState(pendingUpdate);
   const [file, setFile] = useState<File | null>(null);
   const [confirmDowngrade, setConfirmDowngrade] = useState(false);
@@ -31,7 +58,7 @@ export function Updates({ version }: { version: string }) {
   useEffect(() => { api.remoteUpdates().then(setRemote).catch(() => {}); }, []);
   // The session ends when the gateway restarts, so stop polling protected routes once installing.
   useEffect(() => {
-    if (step === "installing" || step === "restarting" || step === "os-reboot") return;
+    if (step === "installing") return;
     void refresh();
     const timer = setInterval(() => { void refresh(); }, 5000);
     return () => clearInterval(timer);
@@ -43,26 +70,23 @@ export function Updates({ version }: { version: string }) {
     const timer = setInterval(() => { api.remoteUpdates().then(setRemote).catch(() => {}); }, 1000);
     return () => clearInterval(timer);
   }, [following]);
-  // An OS reboot can leave the app version unchanged. Wait for a different process before signing in.
-  useEffect(() => {
-    if (step !== "restarting" && step !== "os-reboot") return;
-    const started = Date.now();
-    const timer = setInterval(() => {
-      if (Date.now() - started > 180_000) setSlowRestart(true);
-      void request<{ version: string; ready: boolean; process_instance: string }>("/health")
-        .then(health => { if (health.ready && (step === "os-reboot" ? health.process_instance !== oldProcess : health.version === target)) location.reload(); })
-        .catch(() => {});
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [step, target, oldProcess]);
-
   const state = status?.state;
   const available = status?.available === true;
   const latest = remote?.latest;
   const ready = state?.phase === "staged" ? state.version ?? null : null;
-  const offered = latest?.newer ? latest : null;
-  const installable = ready ?? offered?.version ?? null;
-  const working = state?.os?.state.phase === "trying" || busy || step !== null || Boolean(remote?.staging);
+  const os = state?.os;
+  const attempt = os?.state;
+  const trial = attempt?.phase === "trying";
+  const appBusy = !!state?.phase && !["idle", "complete", "rolled_back", "failed", "staged"].includes(state.phase);
+  const working = trial || appBusy || busy || step !== null || Boolean(remote?.staging);
+  const app = !!latest?.newer;
+  // 0.1.39 can install the OS separately once the new app is running.
+  const system = !!latest?.os_newer && !!os && (!app || !!os.combined);
+  const combined = app && system;
+  const missingBundle = !!latest && !!os?.combined && remote?.os_version !== latest.version && !latest.os_asset_size;
+  const installable = latest && (app || system) && !missingBundle ? latest.version : null;
+  const size = latest && (app ? latest.asset_size : 0) + (system ? latest.os_asset_size ?? 0 : 0);
+  const components = combined ? "app and OS" : system ? "OS" : "app";
 
   async function run(operation: () => Promise<unknown>, text = "") {
     setBusy(true); setError(""); setMessage("");
@@ -70,39 +94,15 @@ export function Updates({ version }: { version: string }) {
     catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
   }
-  function downloadOs(next: string) {
-    void run(async () => {
-      setStep("os-download");
-      try { await api.stageOs(next); }
-      finally {
-        setStep(null);
-        void refresh();
-        api.remoteUpdates().then(setRemote).catch(() => {});
-      }
-    });
-  }
-  function installOs(next: string) {
-    if (!window.confirm("Install OS " + next + " and reboot the Pi?\n\nPump communication will pause and alarm 251 may appear. Keep the Pi powered. Sign in again to check the result. The previous OS stays available if the trial fails.")) return;
-    void run(async () => {
-      const health = await request<{ process_instance: string }>("/health");
-      setOldProcess(health.process_instance);
-      setStep("os-install");
-      try {
-        await api.activateOs(next);
-        setStep("os-reboot");
-      } catch (e) {
-        setStep(null);
-        void refresh();
-        throw e;
-      }
-    });
-  }
-  async function activate(next: string) {
+  async function activate(next: string, includeOs = false) {
     setStep("installing");
-    await api.activate();
-    rememberPendingUpdate(next, version);
     setTarget(next);
-    setStep("restarting");
+    const health = await request<Health>("/health");
+    if (includeOs && app) await api.activateRelease(next);
+    else if (includeOs) await api.activateOs(next);
+    else await api.activate();
+    rememberPendingUpdate(next, health.version, includeOs);
+    onRestart({ version: next, combined: includeOs && app, oldProcess: health.process_instance });
   }
   function confirmInstall(next: string) {
     return window.confirm(
@@ -111,15 +111,36 @@ export function Updates({ version }: { version: string }) {
     );
   }
   function installOnline() {
-    if (!installable || !confirmInstall(installable)) return;
+    const next = installable;
+    if (!next) return;
+    const confirmed = system ? window.confirm(
+      "Install " + components + " " + next + "?\n\n" +
+      (combined ? "The gateway will restart and check the new app before updating the OS. " : "") +
+      "The Pi will reboot. Pump communication will pause and alarm 251 may appear. Keep the Pi powered. " +
+      "If the OS trial fails, the previous OS returns and the app stays installed.",
+    ) : confirmInstall(next);
+    if (!confirmed) return;
     void run(async () => {
       try {
-        if (!ready) {
-          setStep("downloading");
-          await api.stageRemoteUpdate(installable);
+        setTarget(next);
+        if (system && os?.staged !== next) {
+          setStep("os-download");
+          await api.stageOs(next);
+          setRemote(await api.remoteUpdates());
         }
-        await activate(installable);
-      } catch (e) { setStep(null); api.remoteUpdates().then(setRemote).catch(() => {}); throw e; }
+        if (app && ready !== next) {
+          setStep("downloading");
+          const staged = await api.stageRemoteUpdate(next);
+          if (staged.state?.version !== next || staged.state.phase !== "staged")
+            throw new Error("The signed app does not match the selected release.");
+        }
+        await activate(next, system);
+      } catch (e) {
+        setStep(null);
+        void refresh();
+        api.remoteUpdates().then(setRemote).catch(() => {});
+        throw e;
+      }
     });
   }
   function installFile() {
@@ -135,24 +156,37 @@ export function Updates({ version }: { version: string }) {
     });
   }
 
-  const summary = installable && step === null && (state?.phase === "complete" || state?.phase === "staged" || !state?.phase)
-    ? { ...describe(state, available), badge: ready ? "Ready to install" : "Update available", tone: "amber" as BadgeTone }
-    : describe(state, available);
+  const summary = describe(state, available);
   return <>
     <ActionMessages error={error} message={message} />
-    {pending && step === null && <Outcome pending={pending} version={version} state={state} />}
-    <Panel title="Gateway application" action={<Badge tone={summary.tone}>{summary.badge}</Badge>}>
+    {pending && step === null && <Outcome pending={pending} version={version} image={remote?.os_version} state={state} />}
+    <Panel title="Gateway software" action={trial ? <Badge tone="amber">Checking OS</Badge>
+      : installable && !working ? <Badge tone="amber">Update available</Badge>
+      : <Badge tone={summary.tone}>{summary.badge}</Badge>}>
       <FactList items={[
-        ["Installed version", version],
-        ["Status", summary.text],
-        ...(remote?.enabled ? [["Latest version", latest
-          ? <InlineLink href={latest.url} target="_blank" rel="noreferrer noopener">{latest.version}{latest.published_at ? ` · ${new Date(latest.published_at).toLocaleDateString()}` : ""}{latest.newer ? ` · ${mib(latest.asset_size)} MiB` : " · up to date"}</InlineLink>
+        ["Installed app", version],
+        ...(remote?.os_version ? [["Installed OS", remote.os_version], ["Running kernel", remote.kernel ?? "Unknown"]] as [string, string][] : []),
+        ["App status", summary.text],
+        ...(remote?.enabled ? [["Latest release", latest
+          ? <InlineLink href={latest.url} target="_blank" rel="noreferrer noopener">{latest.version}{latest.published_at ? " · " + new Date(latest.published_at).toLocaleDateString() : ""}{installable && size ? " · " + mib(size) + " MiB" : !app && !latest.os_newer && !missingBundle ? " · up to date" : ""}</InlineLink>
           : remote.error ? remoteError(remote.error) : "Not checked yet"] as [string, ReactNode]] : []),
       ]} />
-      <Progress step={step} remote={remote?.staging?.os ? null : remote} target={installable ?? target} slow={slowRestart} />
+      {trial && <Notice>{attempt.to === os?.running
+        ? "Checking gateway health and remote access before keeping OS " + attempt.version + ". Allow several minutes."
+        : "Waiting for the Pi to restart into OS " + attempt.version + "."}</Notice>}
+      {attempt?.phase === "failed" && <Notice kind="error">OS {attempt.version} did not finish installing. Running OS {remote?.os_version}. Check for updates to retry.</Notice>}
+      {attempt?.phase === "committed" && attempt.version === remote?.os_version && <FieldHelp>OS {attempt.version} passed its startup checks.</FieldHelp>}
+      {remote?.os_version && available && !os && <LegacyOs remote={remote} />}
+      {os && !os.running && <Notice kind="error">Cannot identify the running OS slot. Installation is disabled.</Notice>}
+      {missingBundle && <Notice kind="error">This release is missing a compatible OS bundle. Check again when both files are available.</Notice>}
+      {app && os && !os.combined && latest?.os_newer && <Notice>Install the app first. After signing in again, check for updates to install the OS. Future releases can update both together.</Notice>}
+      {system && !app && ready && <Notice>Finish the staged app update before installing the OS.</Notice>}
+      {system && !working && <PanelDescription>{combined ? "One install updates the gateway app and operating system." : "Only the operating system needs updating."} The Pi will reboot and briefly pause pump communication.</PanelDescription>}
+      {(step === "os-download" || step === "downloading") && <FieldHelp>Keep this page open until installation starts.</FieldHelp>}
+      <Progress step={step} remote={remote} target={target || installable || ""} />
       {!available && <FieldHelp>Updates are unavailable in this build. The update service is not connected.</FieldHelp>}
       <ActionRow>
-        {installable && <Button disabled={!available || working} onClick={installOnline}>Install {installable}</Button>}
+        {installable && <Button disabled={!available || working || (!!os && !os.running) || (system && !app && !!ready)} onClick={installOnline}>Install {components} {installable}</Button>}
         {remote?.enabled && <Button variant="secondary" disabled={working} onClick={() => void run(async () => {
           const r = await api.checkRemoteUpdates(); setRemote(r);
           if (r.error) throw new Error(remoteError(r.error));
@@ -161,7 +195,7 @@ export function Updates({ version }: { version: string }) {
       </ActionRow>
       {remote && !remote.enabled && <FieldHelp>Online updates are turned off on this gateway (<code>--update-repository none</code>); install from a file instead.</FieldHelp>}
       <Disclosure summary="Install from a file">
-        <PanelDescription>For a signed release file (<code>nibe-gateway-x.y.z.tar</code>) you downloaded yourself. It is checked exactly like an online update.</PanelDescription>
+        <PanelDescription>Updates the app only. Choose a signed release file (<code>nibe-gateway-x.y.z.tar</code>) you downloaded yourself.</PanelDescription>
         <Field label="Release file (.tar)"><input type="file" accept=".tar" disabled={!available || working} onChange={e => setFile(e.target.files?.[0] || null)} /></Field>
         <CheckboxField label="Allow installing an older version" checked={confirmDowngrade} disabled={!available || working} onChange={setConfirmDowngrade} />
         <ActionRow><Button variant="secondary" disabled={!available || working || !file} onClick={installFile}>Install from file</Button></ActionRow>
@@ -170,18 +204,18 @@ export function Updates({ version }: { version: string }) {
         <FactList items={[
           ["Updater phase", state?.phase ?? "Unknown"],
           ["Last outcome", state?.outcome ?? "None"],
-          ["Active slot", state?.active ?? "Unknown"],
+          ["Active app slot", state?.active ?? "Unknown"],
+          ["Active OS slot", os?.running ?? "Unknown"],
+          ["Verified OS download", os?.staged ?? "None"],
           ["Release source", remote?.repository ?? "Off"],
           ["Last checked", remote?.checked_at_ms ? new Date(remote.checked_at_ms).toLocaleString() : "Never"],
         ]} />
+        {ready && <Button variant="secondary" disabled={working} onClick={() => {
+          if (confirmInstall(ready)) void run(() => activate(ready).catch(e => { setStep(null); throw e; }));
+        }}>Install staged app only ({ready})</Button>}
         <ActionRow><Button variant="secondary" disabled={working} onClick={() => void refresh()}>Refresh</Button></ActionRow>
       </Disclosure>
     </Panel>
-    {remote?.os_version && status?.available && <OperatingSystem
-      remote={remote} os={state?.os} working={working} step={step} slow={slowRestart}
-      appPending={!!state?.phase && !["idle", "complete", "rolled_back", "failed"].includes(state.phase)}
-      download={downloadOs} install={installOs}
-    />}
     <Panel title="Restart & recovery">
       <PanelDescription>Restarting ends your session. Restoring the previous app keeps your settings and the current OS. Network recovery opens the open setup network, where an admin password is still required, and may disconnect this browser.</PanelDescription>
       <ActionRow>
@@ -191,49 +225,6 @@ export function Updates({ version }: { version: string }) {
       </ActionRow>
     </Panel>
   </>;
-}
-
-function OperatingSystem({ remote, os, working, appPending, step, slow, download, install }: {
-  remote: RemoteStatus; os?: OsStatus; working: boolean; appPending: boolean; step: Step; slow: boolean;
-  download: (version: string) => void; install: (version: string) => void;
-}) {
-  const latest = remote.latest;
-  const offered = latest?.os_newer ? latest : null;
-  const staged = os?.staged;
-  const attempt = os?.state;
-  const trial = attempt?.phase === "trying";
-  const progress = remote.staging?.os ? remote.staging : null;
-  const badge = trial ? "Checking" : staged ? "Ready to install" : offered ? "Update available" : null;
-  return <Panel title="Operating system" action={badge && <Badge tone="amber">{badge}</Badge>}>
-    <PanelDescription>{remote.enabled && "Check for updates above to find both app and OS releases. "}Only an OS update changes the Linux kernel.</PanelDescription>
-    <FactList items={[
-      ["Installed OS", remote.os_version],
-      ["Running kernel", remote.kernel ?? "Unknown"],
-      ...(os?.running ? [["Active OS slot", os.running.toUpperCase()] as [string, string]] : []),
-      ...(remote.enabled ? [["Latest OS", latest?.os_asset_size
-        ? latest.version + " · " + mib(latest.os_asset_size) + " MiB"
-        : latest ? "No compatible OS bundle" : remoteError(remote.error)] as [string, string]] : []),
-    ]} />
-    {trial && <Notice>{attempt.to === os?.running
-      ? "Running OS " + attempt.version + " on trial. The Pi checks gateway health and configured remote access before keeping it. Allow several minutes for these checks."
-      : "Waiting for the Pi to restart into OS " + attempt.version + "."}</Notice>}
-    {attempt?.phase === "failed" && <Notice kind="error">OS {attempt.version} did not complete installation. The running OS is {remote.os_version}.</Notice>}
-    {attempt?.phase === "committed" && attempt.version === remote.os_version && <FieldHelp>OS {attempt.version} passed its startup checks.</FieldHelp>}
-    {step === "os-install" ? <ProgressBar label="Writing the inactive OS slot" detail="Keep the Pi powered" />
-      : step === "os-reboot" ? <ProgressBar label="Waiting for the Pi to restart" detail={slow ? "Sign in again when the Pi is reachable to check the trial." : "This page will reload when the gateway is ready."} />
-      : progress || step === "os-download" ? <Progress step="downloading" remote={remote} target={"OS " + (latest?.version ?? "")} slow={false} />
-      : null}
-    {!os && <LegacyOs remote={remote} />}
-    {os && !os.running && <Notice kind="error">Cannot identify the running OS slot. Installation is disabled.</Notice>}
-    {os?.running && !trial && <>
-      {appPending && <FieldHelp>Finish the application update before installing an OS.</FieldHelp>}
-      {staged && <FieldHelp>OS {staged} is verified. Installation reboots the Pi and briefly interrupts pump communication.</FieldHelp>}
-      <ActionRow>
-        {staged && <Button disabled={working || appPending} onClick={() => install(staged)}>Install OS {staged} and reboot</Button>}
-        {offered && staged !== offered.version && <Button disabled={working || appPending} onClick={() => download(offered.version)}>Download and verify OS {offered.version}</Button>}
-      </ActionRow>
-    </>}
-  </Panel>;
 }
 
 function LegacyOs({ remote }: { remote: RemoteStatus }) {
@@ -257,31 +248,39 @@ function LegacyOs({ remote }: { remote: RemoteStatus }) {
   </>;
 }
 
-function Progress({ step, remote, target, slow }: { step: Step; remote: RemoteStatus | null; target: string; slow: boolean }) {
-  const download = remote?.staging;
+function Progress({ step, remote, target }: { step: Step; remote: RemoteStatus | null; target: string }) {
+  const download = step === "installing" ? null : remote?.staging;
+  const name = (download?.os || step === "os-download" ? "OS " : "app ") + target;
   if (download?.phase === "downloading")
-    return <ProgressBar label={`Downloading ${target}`} value={download.received_bytes} max={download.total_bytes} detail={`${mib(download.received_bytes)} of ${mib(download.total_bytes)} MiB`} />;
+    return <ProgressBar label={`Downloading ${name}`} value={download.received_bytes} max={download.total_bytes} detail={`${mib(download.received_bytes)} of ${mib(download.total_bytes)} MiB`} />;
   if (download?.phase === "verifying") return <ProgressBar label="Checking the signature" />;
   switch (step) {
-    case "downloading": return <ProgressBar label={`Downloading ${target}`} />;
+    case "os-download":
+    case "downloading": return <ProgressBar label={`Downloading ${name}`} />;
     case "uploading": return <ProgressBar label="Uploading and checking the file" />;
     case "installing": return <ProgressBar label={`Installing ${target}`} />;
-    case "restarting": return <>
-      <ProgressBar label={`Restarting with ${target}`} detail="about a minute" />
-      <FieldHelp>{slow
-        ? "This is taking longer than usual. The gateway restores the previous version by itself if the new one does not start; reload this page in a minute."
-        : "This page reloads by itself when the gateway is back. You will need to sign in again."}</FieldHelp>
-    </>;
     default: return null;
   }
 }
 
 /** Result of an update this tab started, shown after the restart and the new sign-in. */
-function Outcome({ pending, version, state }: { pending: { version: string; from: string }; version: string; state: UpdateStatus["state"] | undefined }) {
+function Outcome({ pending, version, image, state }: { pending: PendingUpdate; version: string; image?: string | null; state: UpdateStatus["state"] | undefined }) {
   const phase = state?.phase;
-  const finished = phase === "complete" || phase === "rolled_back" || phase === "failed";
+  const os = state?.os?.state;
+  const appDone = phase === "complete" || phase === "rolled_back" || phase === "failed";
+  const finished = pending.os
+    ? !!image && version !== "Unavailable" && os?.phase !== "trying" && (appDone || phase === "idle")
+    : appDone;
   useEffect(() => { if (finished) clearPendingUpdate(); }, [finished]);
   if (!state) return null;
+  if (pending.os) {
+    if (!finished || os?.phase === "failed") return null;
+    if (os?.phase === "committed" && os.version === pending.version && image === pending.version && version === pending.version)
+      return <Notice>App and OS are both running {pending.version}.</Notice>;
+    if (image === pending.version && pending.from === version)
+      return <Notice>Installed OS {image}. The app remains at {version}.</Notice>;
+    return <Notice kind="warning">The update to {pending.version} is incomplete. Check the installed versions and retry the remaining update.</Notice>;
+  }
   if (phase === "rolled_back" || phase === "failed" || (finished && version !== "Unavailable" && version !== pending.version))
     return <Notice kind="error">The update to {pending.version} did not start correctly, so version {version} was restored. Your settings are unchanged.</Notice>;
   if (phase === "complete") return <Notice>Updated from {pending.from} to {pending.version}.</Notice>;

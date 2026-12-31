@@ -1092,6 +1092,13 @@
               "null"
             ]
           },
+          "os_version": {
+            "description": "The app can restart before the Pi reboots into a new OS.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "poll_rounds": {
             "description": "Complete, error-free passes over the poll list since start; update probation can end early\nafter one. Absent without a hardware/replay adapter.",
             "format": "int64",
@@ -3351,7 +3358,7 @@
       "name": "MIT"
     },
     "title": "NIBE Gateway API",
-    "version": "0.1.39"
+    "version": "0.1.40"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -5536,6 +5543,45 @@
             "description": ""
           },
           "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthErrorBody"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": []
+      }
+    },
+    "/api/v1/updates/release/activate": {
+      "post": {
+        "description": "Activate the matching staged app and OS. After acceptance the updater checks the app, then installs and reboots into the OS trial only if the app passed. Check both outcomes after signing in again.",
+        "operationId": "release_activate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {

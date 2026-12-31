@@ -48,12 +48,9 @@ It refuses a dirty tree or an existing tag, cross-builds, signs `target/releases
 tags `v<version>`, and creates the GitHub Release with the app, [OS bundle](image-build.md#os-update),
 fresh-card image and a SHA-256 checksum for each file. A draft is invisible to
 gateways until you publish it. The Updates page then shows the release after an admin presses
-**Check for updates**. **Install x.y.z** (one confirmation) fetches the tar with the image's `curl` (HTTPS only),
-hands it to the updater, which verifies it like an upload, and then activates it. The page shows download
-progress (`GET /api/v1/updates/remote` → `staging`), then waits on `/health` for the new version and reloads.
-The API keeps the steps separate (stage, then `POST /api/v1/updates/activate`). Only a release whose
-`nibe-gateway-<version>.tar` asset sits in the configured repository and is newer than the running version is
-offered. Pre-releases and drafts are ignored. `--update-repository OWNER/NAME` (or `"update_repository"` in the
+**Check for updates**. The gateway uses `curl` to download over HTTPS. The page shows progress
+(`GET /api/v1/updates/remote` → `staging`). The repository must provide the app file
+`nibe-gateway-<version>.tar` even when only the OS needs updating. Pre-releases and drafts are ignored. `--update-repository OWNER/NAME` (or `"update_repository"` in the
 JSON config) points a gateway at a fork; `none` / `null` turns the check off. Nothing is fetched in the background.
 
 | Operation | Endpoint |
@@ -61,6 +58,22 @@ JSON config) points a gateway at a fork; `none` / `null` turns the check off. No
 | Last check result (no network) | `GET /api/v1/updates/remote` |
 | Ask GitHub for the latest release | `POST /api/v1/updates/remote/check` |
 | Download and stage it | `POST /api/v1/updates/remote/stage` `{"version":"x.y.z"}` |
+
+### Combined updates
+
+From 0.1.40 the daemon advertises `state.os.combined` on `GET /api/v1/updates/status`.
+When both components are behind, **Install app and OS** asks for one confirmation. The page
+stages the OS first, then the app, then calls `POST /api/v1/updates/release/activate` with
+`{"version":"x.y.z"}`. Keep the tab open through staging. An interrupted download cannot
+trigger a reboot. The daemon accepts only matching signed upgrades under its mutation lock.
+
+HTTP 202 means the daemon recorded app activation and owns the rest of the operation.
+It runs app readiness and probation before writing the OS slot and rebooting for a trial.
+The browser waits on `/health` for the new app and `os_version` across the two restarts.
+After login, check the installed versions and wait for the OS trial outcome.
+An app rollback stops the operation. An OS failure leaves the checked app running on the
+previous OS. If the daemon exits before OS installation, check again and retry the remaining update.
+The old app-only and OS-only endpoints still work for recovery and older installations.
 
 ### OS updates
 

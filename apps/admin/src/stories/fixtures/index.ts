@@ -191,7 +191,7 @@ export const mqttConnected = (): MqttView => ({
 });
 export const updatesAvailable = (phase = "complete"): UpdateStatus => ({
   available: true,
-  state: { os: { running: "a", staged: null, state: { phase: "idle", version: null, to: null } }, phase, active: "b", previous: "0.1.22", version: "0.1.23", outcome: "committed after probation" },
+  state: { os: { combined: true, running: "a", staged: null, state: { phase: "idle", version: null, to: null } }, phase, active: "b", previous: "0.1.22", version: "0.1.23", outcome: "committed after probation" },
 });
 
 export const remoteUpdates = (checked = true, staging: RemoteStatus["staging"] = null): RemoteStatus => ({
