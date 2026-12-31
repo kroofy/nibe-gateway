@@ -17,10 +17,11 @@ Status legend: `todo` · `in-progress` · `done` · `done-sim` (done locally, ne
 | M6 Real F730 integration | done-hw | Two-speed polling, WebSocket stream, history, writes 47011 / 45171 (0 → 1 edge) / 48132 verified (HP-27/28/31/32). MQTT tested against a Docker broker only. Disconnect-recovery and logic-analyser timing are nice to have (HP-07/21) |
 | M7 Stabilization & release | in-progress | Live since 2026-10-24. Open: power-cut matrix, update failure tests, 24 h memory record |
 
-**Browser OS updates (HP-50, in-progress).** The owner's Pi runs the 0.1.39 app
-and OS in their B slots. Both passed probation on 2026-12-31. The 0.1.38 app and OS remain
-in A. The Pi found the public app and OS assets, declined a downgrade and rejected an unsigned
-OS upload. Older Alpine installations need [one OS install via SSH](docs/dev/image-build.md#os-update).
+**Browser OS updates (HP-50, in-progress).** [0.1.39](https://github.com/kroofy/nibe-gateway/releases/tag/v0.1.39)
+was published on 2026-12-31. All six public files matched the local files, and both signatures
+verified. The owner's Pi runs the tested app and OS in B, with 0.1.38 in A. The Pi found the
+public 0.1.38 assets before publication, declined a downgrade and rejected an unsigned OS upload.
+Older Alpine installations need [one OS install via SSH](docs/dev/image-build.md#os-update).
 Still open on hardware are the signed-in browser flow with a newer signed release and the
 failure-path tests on a spare Pi.
 

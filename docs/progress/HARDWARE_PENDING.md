@@ -1056,3 +1056,9 @@ Physical timing and power interruption remain unverified; no hardware writes per
     through 09:31:23. The latest stored alarm was 0 and heating offset was -10.
     At 09:32:04 the same gateway process had completed 10 rounds with zero serial reopens,
     healthy readings and an active watchdog. This short run cannot establish long-term stability.
+- **2026-12-31, HP-50 release verification.** The public 0.1.39 app payload and OS bundle
+  match the Pi trial. The fresh-card image passed inspection and all 18 QEMU layout and
+  persistence checks across two boots. Each emulated boot was stopped after its required
+  trace appeared. The emulated hardware profile had no gateway readiness or working watchdog
+  (the test disables the watchdog in the emulated device tree). The ARM1176 simulator passed
+  HTTP readiness, authenticated setup and status, and shutdown. Real hardware results above.
