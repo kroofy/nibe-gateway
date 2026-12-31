@@ -45,7 +45,8 @@ NIBE_SIGNING_KEY=~/.config/nibe-gateway/release.key scripts/publish-github-relea
 ```
 
 It refuses a dirty tree or an existing tag, cross-builds, signs `target/releases/nibe-gateway-<version>.tar`,
-tags `v<version>`, and creates the GitHub Release with the tar and its `.sha256`. A draft is invisible to
+tags `v<version>`, and creates the GitHub Release with the app, [OS bundle](image-build.md#os-update),
+fresh-card image and a SHA-256 checksum for each file. A draft is invisible to
 gateways until you publish it. The Updates page then shows the release after an admin presses
 **Check for updates**. **Install x.y.z** (one confirmation) fetches the tar with the image's `curl` (HTTPS only),
 hands it to the updater, which verifies it like an upload, and then activates it. The page shows download

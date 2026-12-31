@@ -39,13 +39,22 @@ NIBE_SMOKE=1 scripts/build-alpine-os-bundle.sh ~/.config/nibe-gateway/release.ke
   `NIBE_GATEWAY_UID/GID` (995/992), `NIBE_RELEASE_PUBLIC_KEY` (default `release.pub` next to the private key).
 - A smoke bundle (`nibe.smoke=1`) never commits: it boots once, records traces and reboots back by itself.
 
-Install over SSH (the Pi's updater verifies signature and checksums, writes the inactive slot, tryboots it;
-`nibe-os-confirm` commits after the probation):
+### OS update
+
+For an existing Alpine gateway, download the signed OS bundle and its `.sha256` from the release.
+From the repository root, put both files in `target/alpine/`, replace `VERSION` with the release
+number and set the SSH host to your gateway. You need `zstd` locally, SSH access and the matching
+signing public key on the Pi. The updater verifies the signature and checksums, writes the inactive OS
+slot and reboots once. The pump may raise alarm 251 during the interruption. The new slot is
+committed after the gateway and network checks pass. The active application is updated separately
+through the Updates page.
 
 ```bash
+(cd target/alpine && sha256sum -c nibe-os-alpine-VERSION.tar.sha256) &&
 NIBE_OS_ZSTD_LEVEL=1 NIBE_SSH_HOST=nibe-admin@nibe-gateway.local \
   bash -c 'source scripts/ssh-maintenance.sh && nibe_os_install target/alpine/nibe-os-alpine-VERSION.tar'
-NIBE_SSH_HOST=nibe-admin@nibe-gateway.local scripts/alpine-trial-report.sh [--fetch ~/nibe-trials]
+# After the gateway reconnects, check for "phase":"committed" and the new OS version.
+NIBE_SSH_HOST=nibe-admin@nibe-gateway.local scripts/alpine-trial-report.sh
 ```
 
 ## 3. Fresh-card image

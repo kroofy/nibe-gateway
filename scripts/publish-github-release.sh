@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build, sign and publish the current workspace version as a GitHub Release.
 # The gateway's Updates page offers the attached nibe-gateway-<version>.tar; the updater verifies its signature.
+# Existing Alpine gateways install the separate signed OS bundle over SSH.
 # New installations flash the attached fresh-card image nibe-gateway-alpine-<version>.img.xz (docs/dev/image-build.md),
 # built from an OS bundle of the same version. The release notes are the version's section in CHANGELOG.md.
 # Needs what build-pi.sh, build-alpine-os-bundle.sh and inspect-alpine-image.sh need (Docker, qemu-arm binfmt).
@@ -36,12 +37,14 @@ cargo run --quiet -p nibe-updater --bin nibe-release -- sign "$NIBE_SIGNING_KEY"
 (cd "$out" && sha256sum "nibe-gateway-$version.tar" > "nibe-gateway-$version.tar.sha256")
 # Fresh-card image: an OS bundle of this version (the same binaries and UI) laid out as a whole SD card.
 "$repo/scripts/build-alpine-os-bundle.sh" "$NIBE_SIGNING_KEY" "$version"
-"$repo/scripts/build-alpine-image.sh" "$repo/target/alpine/nibe-os-alpine-$version.tar"
+bundle="$repo/target/alpine/nibe-os-alpine-$version.tar"
+(cd "$repo/target/alpine" && sha256sum "nibe-os-alpine-$version.tar" > "nibe-os-alpine-$version.tar.sha256")
+"$repo/scripts/build-alpine-image.sh" "$bundle"
 image="$repo/target/alpine/nibe-gateway-alpine-$version.img.xz"
 "$repo/scripts/inspect-alpine-image.sh" "$image"
 
 git tag -a "$tag" -m "nibe-gateway $version"
 git push origin "$tag"
 gh release create "$tag" "${draft[@]}" --verify-tag --title "nibe-gateway $version" --notes-file "$notes" \
-    "$artifact" "$artifact.sha256" "$image" "$image.sha256"
-printf 'Published %s with %s and %s\n' "$tag" "$artifact" "$image"
+    "$artifact" "$artifact.sha256" "$bundle" "$bundle.sha256" "$image" "$image.sha256"
+printf 'Published %s with %s, %s and %s\n' "$tag" "$artifact" "$bundle" "$image"

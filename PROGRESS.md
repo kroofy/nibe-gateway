@@ -30,16 +30,15 @@ The complete hardware list is the summary at the top of
 4. **Nice to have:** HP-07/21 physical timing and disconnect recovery, HP-08, HP-19/20/23 leftovers, HP-25 photos,
    history numbers (HP-33), Access-page toggles under OpenRC.
 
-**Alarm 251 a few times a month (found 2026-11-14, HP-49):** each one follows the Pi resetting by itself while the
-pump keeps running (four resets between 2026-10-31 and 2026-11-12); the gateway clears the alarm within seconds of
-its restart. The cause is unknown, because nothing survives the reset. The boot traces had stopped at boot 0008
-(directory number read as octal). Fixed in `nibe-trace`, together with the reset status in `meta.txt` and log tails
-every 15 min, installed on the Pi as OS `2026.11.14-alpine.1` (slot A) on 2026-11-14. The first install attempt reset
-the Pi while the root was being written; the second went through. Next: read the traces after the next reset.
+**Alarm 251 after unexpected resets (HP-49).** A missed timer interrupt can stall the Pi during an
+SD operation. The 0.1.38 OS includes the Raspberry Pi kernel fix in 6.12.119. The clean release
+candidate passed the A/B trial on the F730 on 2026-12-31 with the standard SD and Wi-Fi settings.
+App and OS 0.1.38 are installed locally. Long-term stability and publication remain open.
+
 The history wrote about 740 MB a day to the card. In 0.1.37 it commits samples every 5 min, the 15-minute aggregates
 every 15 min and the hourly ones every hour, and stores raw samples in time order (about 37 MB a day in a replay; the
-Pi's 14-day database shrinks from 39 MB to 23 MB when the first start rebuilds it). 0.1.37 is prepared, not published
-or installed. Ten years of history would be about 260 MB at 46 registers, over the 160 MiB cap; at the cap the oldest
+Pi's 14-day database shrinks from 39 MB to 23 MB when the first start rebuilds it). 0.1.37 shipped on 2026-11-14.
+Ten years of history would be about 260 MB at 46 registers, over the 160 MiB cap; at the cap the oldest
 hourly aggregates go first (owner decision), which keeps about four and a half years of them at 46 registers.
 
 **Firmware watchdog for OS trials** (needs a small `os.rs` change and one supervised

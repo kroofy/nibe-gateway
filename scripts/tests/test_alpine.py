@@ -204,7 +204,7 @@ def fixture_root(root: Path, uid=995, gid=992):
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("x")
-    kernel = root / "lib/modules/6.12.109+rpt-rpi-v6"
+    kernel = root / "lib/modules/6.12.119+rpt-rpi-v6"
     for leftover in (root / "lib/modules").glob("*"):
         if leftover != kernel:
             shutil.rmtree(leftover)
@@ -885,7 +885,7 @@ class BundleScriptTest(unittest.TestCase):
     def test_kernel_is_pinned(self):
         lock = (ALPINE / "kernel.lock").read_text()
         self.assertRegex(lock, r"RPI_KERNEL_SHA256='[0-9a-f]{64}'")
-        self.assertIn("RPI_KERNEL_VERSION='6.12.109+rpt-rpi-v6'", lock)
+        self.assertIn("RPI_KERNEL_VERSION='6.12.119+rpt-rpi-v6'", lock)
         self.assertNotIn("linux-rpi", image.parse_world((ALPINE / "world").read_text()))
 
     def report(self, trial_dir):

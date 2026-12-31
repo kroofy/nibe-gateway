@@ -109,7 +109,7 @@ def check_cmdline(text: str) -> list[str]:
 # ------------------------------------------------------------------------------------------- modules
 
 # Kept under /lib/modules/<kver>/ (prefix match), plus everything they depend on (modules.dep). The kernel is the
-# Raspberry Pi OS 6.12.109+rpt-rpi-v6 (packaging/alpine/kernel.lock); built in there (its config and modules.builtin):
+# Raspberry Pi OS 6.12.119+rpt-rpi-v6 (packaging/alpine/kernel.lock); built in there (its config and modules.builtin):
 # MMC/SD (bcm2835), ext4, fat/vfat with nls_cp437/nls_ascii, af_packet, PL011, bcm2835 watchdog and hwrng. Entries
 # that are built in on a kernel simply match nothing.
 MODULE_KEEP = (

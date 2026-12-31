@@ -993,3 +993,19 @@ Physical timing and power interruption remain unverified; no hardware writes per
      resolution may take several seconds (58 ms on the dev machine).
   4. `/proc/diskstats` an hour apart, no browser on the history page: expect about 2–5 MB an hour for the whole
      system.
+- **2026-12-31, HP-49 clean 0.1.38 trial (UTC).** Built from v0.1.37 with Raspberry Pi
+  kernel 6.12.119. The signed app passed probation before the OS trial. The Pi accepted
+  the signed OS at 08:32:51, booted slot A (0032) and committed it at 08:34:45 per
+  synchronized syslog. Verified the gateway, updater, kernel and DTB hashes, SD DMA
+  enabled, Wi-Fi power saving enabled, standard 15 s watchdog fed every 5 s, and SSH
+  over Tailscale. The previous app and OS remain in their respective B slots.
+  - First 251 after reboot at 08:34:13, automatic reset accepted at 08:34:16 and zero
+    at 08:34:17. The lease client renewed 47011 at 08:37:05 and the pump confirmed
+    -10 by read-back. The first history save contained 239 samples through 08:38:26.
+    A verified copy of the database and WAL passed SQLite quick_check. At 08:40:08 the
+    same process was healthy with 11 completed polling rounds and zero serial reopens.
+  - Both QEMU fresh-card boots passed the layout and persistence checks. The emulated
+    hardware profile did not reach gateway readiness. Communication and the watchdog
+    were checked on the actual Pi. Leave the normal workload running for several weeks.
+    If 251 recurs, save the boot traces before another update and check whether uptime
+    and the gateway process changed. The short trial cannot establish the reset rate.

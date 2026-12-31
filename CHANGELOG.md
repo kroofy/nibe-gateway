@@ -3,7 +3,17 @@
 User-facing changes per release. `scripts/publish-github-release.sh` publishes the section for the version being
 released as the GitHub release notes, so every release needs a section here before it is published. Each release
 also carries the fresh-card image (`nibe-gateway-alpine-<version>.img.xz`) for new installations and the signed
-update (`nibe-gateway-<version>.tar`) for the gateway's Updates page.
+app update (`nibe-gateway-<version>.tar`) for the gateway's Updates page. Starting with 0.1.38,
+releases also include a signed OS bundle (`nibe-os-alpine-<version>.tar`) for existing Alpine gateways.
+
+## 0.1.38 — 2026-12-31
+
+- **Pi Zero W stability.** The appliance OS now uses Raspberry Pi kernel 6.12.119. If the Pi misses a
+  timer deadline while setting it, the kernel schedules another interrupt. This addresses a stall
+  during SD card operations that can interrupt communication with the pump and trigger alarm 251.
+- The kernel is included in the fresh-card image and the signed OS bundle. Existing Alpine gateways
+  need the OS update for this fix. The Updates page installs only the gateway application.
+  Heating controls and history settings are unchanged.
 
 ## 0.1.37 — 2026-11-14
 
