@@ -413,6 +413,13 @@ def check_dbus_activation(root: Path) -> list[str]:
 def check_root(root: Path, uid: int, gid: int, profile: str = "hardware") -> list[str]:
     """Runtime guard on a finished root. Returns error strings (empty = pass)."""
     errors: list[str] = []
+    # cp -a also copies directory modes from the overlay. Root can pass all
+    # existence checks while the gateway and other service accounts cannot start.
+    for name in ("", "etc", "etc/nibe-gateway", "usr", "usr/lib", "usr/lib/nibe-gateway",
+                 "var", "var/lib", "var/lib/nibe-gateway"):
+        directory = root / name
+        if not directory.is_dir() or not directory.stat().st_mode & stat.S_IXOTH:
+            errors.append(f"/{name} must be traversable by service accounts")
     for need in REQUIRED:
         if "*" in need:
             if not any(resolve(root, p.relative_to(root)) for p in root.glob(need)):

@@ -250,6 +250,14 @@ class GuardTest(unittest.TestCase):
     def test_fixture_passes(self):
         self.assertEqual(self.check(), [])
 
+    def test_private_overlay_cannot_block_service_accounts(self):
+        def restrict(root):
+            for name in ("", "usr", "etc", "usr/lib"):
+                (root / name).chmod(0o700)
+        errors = self.check(restrict)
+        for path in ("/", "/usr", "/etc", "/usr/lib"):
+            self.assertIn(f"{path} must be traversable by service accounts", errors)
+
     def test_missing_required_file(self):
         errors = self.check(lambda r: (r / "usr/sbin/NetworkManager").unlink())
         self.assertIn("required usr/sbin/NetworkManager is missing", errors)
